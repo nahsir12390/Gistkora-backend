@@ -70,7 +70,7 @@ final class FeedController
 
     public function create(Request $request): JsonResponse
     {
-        $input = $request->validate($this->postRules($request));
+        $input = $request->validate([...$this->postRules($request), 'submission_id' => ['sometimes', 'required', 'uuid']]);
 
         return $this->json($this->writer->create($request->user(), $input, $input['images'] ?? [], $this->community($request)), 201);
     }
