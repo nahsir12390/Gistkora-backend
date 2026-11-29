@@ -73,6 +73,8 @@ class User extends Authenticatable
         'age_declaration',
         'age_declared_at',
         'age_policy_version',
+        'dating_birth_date',
+        'dating_location',
     ];
 
     /**
