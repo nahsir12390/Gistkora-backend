@@ -54,9 +54,11 @@ class DatingMatchingTest extends IsolatedDatabaseTestCase
         $this->assertDatabaseCount('dating_interactions', 2);
         $this->assertDatabaseCount('connections', 0);
         $this->assertDatabaseCount('follows', 0);
-        $this->getJson(self::OWNER.'/matches', $targetHeaders)->assertExactJson(['data' => [
-            'items' => [['id' => $match, 'candidate_id' => $actor->id]], 'next_cursor' => null,
-        ]]);
+        $this->getJson(self::OWNER.'/matches', $targetHeaders)->assertOk()->assertJsonCount(1, 'data.items')
+            ->assertJsonPath('data.items.0.id', $match)
+            ->assertJsonPath('data.items.0.candidate_id', $actor->id)
+            ->assertJsonPath('data.items.0.relationship.connection', 'none')
+            ->assertJsonPath('data.next_cursor', null);
         $this->getJson(self::OWNER.'/likes', $targetHeaders)->assertJsonCount(0, 'data.items');
         $this->deleteJson(self::ACTION.'/'.$actor->id, [], $targetHeaders)->assertConflict();
         $outsiderHeaders = $this->headers($outsider);
