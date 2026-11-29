@@ -43,12 +43,14 @@ final class DatingController
 
     public function profile(Request $request): JsonResponse
     {
-        return $this->profileResponse($request->user()->datingProfile ?? new DatingProfile);
+        return $this->profileResponse($request->user()->datingProfile ?? new DatingProfile, $request->user());
     }
 
     public function updateProfile(Request $request): JsonResponse
     {
         $input = $request->validate([
+            'birth_date' => ['sometimes', 'required', 'date_format:Y-m-d', 'before_or_equal:'.now()->subYears(18)->toDateString(), 'after_or_equal:'.now()->subYears(120)->toDateString()],
+            'location' => ['sometimes', 'required', 'string', 'max:80'],
             'biography' => ['sometimes', 'nullable', 'string', 'max:500'],
             'dating_intention_id' => ['sometimes', 'nullable', 'integer', Rule::exists('dating_intentions', 'id')],
             'visibility' => ['sometimes', 'required', Rule::in(['hidden', 'discoverable'])],
@@ -60,12 +62,23 @@ final class DatingController
                     throw new ApiException(409, 'dating_opt_in_required', 'Opt in before changing dating visibility.');
                 }
             }
+            if (isset($input['birth_date'])) {
+                if ($owner->dating_birth_date !== null && (string) $owner->dating_birth_date !== $input['birth_date']) {
+                    throw new ApiException(409, 'birth_date_locked', 'Contact support to correct your date of birth.');
+                }
+                $owner->dating_birth_date = $input['birth_date'];
+            }
+            if (isset($input['location'])) {
+                $owner->dating_location = trim($input['location']);
+            }
+            $owner->save();
+            unset($input['birth_date'], $input['location']);
             $profile->update($input);
 
             return $profile;
         });
 
-        return $this->profileResponse($profile);
+        return $this->profileResponse($profile, $request->user()->refresh());
     }
 
     public function deleteProfile(Request $request): Response
@@ -123,9 +136,12 @@ final class DatingController
         ])->header('Cache-Control', 'no-store');
     }
 
-    private function profileResponse(DatingProfile $profile): JsonResponse
+    private function profileResponse(DatingProfile $profile, User $owner): JsonResponse
     {
         return ApiResponse::success([
+            'birth_date' => $owner->dating_birth_date,
+            'location' => $owner->dating_location,
+            'age' => $owner->dating_birth_date ? \Illuminate\Support\Carbon::parse($owner->dating_birth_date)->age : null,
             'biography' => $profile->biography,
             'dating_intention_id' => $profile->dating_intention_id,
             'visibility' => $profile->visibility,
