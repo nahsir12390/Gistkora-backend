@@ -26,7 +26,7 @@ class DatingFoundationTest extends IsolatedDatabaseTestCase
         $this->putJson(self::BASE.'/participation', ['opted_in' => true], $headers)->assertOk()
             ->assertJsonPath('data.participation', 'active')->assertJsonPath('data.eligible_for_future_discovery', false);
         $this->patchJson(self::BASE.'/profile', [
-            'visibility' => 'discoverable', 'biography' => 'A private dating bio', 'dating_intention_id' => $intention,
+            'birth_date' => now()->subYears(26)->toDateString(), 'location' => 'Lagos', 'visibility' => 'discoverable', 'biography' => 'A private dating bio', 'dating_intention_id' => $intention,
         ], $this->headers($user))->assertOk()->assertJsonPath('data.profile_complete', true);
         $this->getJson(self::BASE.'/status', $this->headers($user))->assertJsonPath('data.eligible_for_future_discovery', true);
         $this->putJson(self::BASE.'/pause', ['paused' => true], $headers)->assertOk()
@@ -98,6 +98,7 @@ class DatingFoundationTest extends IsolatedDatabaseTestCase
         $two = $this->adult();
         $intention = DB::table('dating_intentions')->value('id');
         foreach ([$one, $two] as $user) {
+            $user->forceFill(['dating_birth_date' => now()->subYears(26)->toDateString(), 'dating_location' => 'Lagos'])->save();
             $user->datingProfile()->create([
                 'participation' => 'active', 'visibility' => 'discoverable', 'biography' => 'Bio', 'dating_intention_id' => $intention,
             ]);
