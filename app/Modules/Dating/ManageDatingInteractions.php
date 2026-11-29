@@ -88,9 +88,11 @@ final class ManageDatingInteractions
             ->where(fn ($query) => $query->where('lower_user_id', $actor->id)->orWhere('higher_user_id', $actor->id))->firstOrFail();
         $peer = $match->lower_user_id === $actor->id ? $match->higher_user_id : $match->lower_user_id;
 
-        $this->accounts->run($actor, $peer, function (User $owner, User $target): void {
-            // Ending consent remains possible after a preference edit, while both profiles remain eligible.
-            $this->assertPeer($owner, $target);
+        $this->accounts->run($actor, $peer, function (User $owner, User $target) use ($matchId): void {
+            // Ending consent must not depend on the peer's current dating eligibility.
+            $active = DatingMatch::between($owner->id, $target->id)
+                ->whereKey($matchId)->where('status', 'active')->exists();
+            abort_unless($active, 404);
             $this->matches->terminate($owner->id, $target->id, 'unmatched');
         });
     }
