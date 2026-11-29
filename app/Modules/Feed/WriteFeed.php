@@ -25,24 +25,40 @@ final class WriteFeed
     public function create(User $actor, array $input, array $files, ?int $community = null): object
     {
         $this->requireContent($input['body'] ?? null, $files !== []);
+        $submission = $input['submission_id'] ?? null;
+        $hash = $submission === null ? null : hash('sha256', json_encode([
+            $community, $input['body'] ?? null, $input['visibility'] ?? 'private',
+            array_map(fn ($file) => hash_file('sha256', $file->getRealPath()), $files),
+        ], JSON_THROW_ON_ERROR));
         $stored = $this->images->upload($files);
         try {
-            $id = $this->withAuthor($actor, $actor->id, function () use ($actor, $input, $stored, $community): int {
+            $result = $this->withAuthor($actor, $actor->id, function () use ($actor, $input, $stored, $community, $submission, $hash): array {
+                if ($submission !== null) {
+                    $existing = DB::table('posts')->where('author_id', $actor->id)->where('submission_id', $submission)->first();
+                    if ($existing !== null) {
+                        abort_unless($existing->submission_hash === $hash, 409);
+                        return ['id' => $existing->id, 'created' => false];
+                    }
+                }
                 $id = DB::table('posts')->insertGetId([
                     'author_id' => $actor->id, 'body' => $input['body'] ?? null,
                     'visibility' => $community === null ? ($input['visibility'] ?? 'private') : 'private',
-                    'community_id' => $community, ...$this->timestamps(),
+                    'community_id' => $community, 'submission_id' => $submission, 'submission_hash' => $hash, ...$this->timestamps(),
                 ]);
                 $this->insertImages($id, $stored);
 
-                return $id;
+                return ['id' => $id, 'created' => true];
             }, $community);
         } catch (Throwable $error) {
             $this->images->remove(array_column($stored, 'object_key'));
             throw $error;
         }
 
-        return $this->reader->post($actor->id, $id, $community);
+        if (! $result['created']) {
+            $this->images->remove(array_column($stored, 'object_key'));
+        }
+
+        return $this->reader->post($actor->id, $result['id'], $community);
     }
 
     public function edit(User $actor, int $id, array $input, bool $replace, array $files, ?int $community = null): object
