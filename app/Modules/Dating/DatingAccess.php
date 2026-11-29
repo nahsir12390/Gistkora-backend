@@ -58,7 +58,7 @@ final class DatingAccess
                 ->where('users.dating_birth_date', '>', now()->subYears($preferences->max_age + 1)->toDateString());
         }
         if (filled($preferences?->location_preference)) {
-            $query->whereRaw('LOWER(users.dating_location) = ?', [mb_strtolower(trim($preferences->location_preference))]);
+            $query->whereRaw('LOWER(TRIM(SUBSTRING_INDEX(users.dating_location, ',', -1))) = ?', [mb_strtolower(trim($preferences->location_preference))]);
         }
         if ($owner->dating_birth_date === null) {
             return $query->whereRaw('1 = 0');
@@ -71,7 +71,7 @@ final class DatingAccess
                     $q->where('reciprocal.min_age', '>', $age)->orWhere('reciprocal.max_age', '<', $age)
                         ->orWhere(function (Builder $q) use ($owner) {
                             $q->whereNotNull('reciprocal.location_preference')
-                                ->whereRaw('LOWER(reciprocal.location_preference) <> ?', [mb_strtolower(trim($owner->dating_location ?? ''))]);
+                                ->whereRaw('LOWER(reciprocal.location_preference) <> ?', [mb_strtolower(trim(last(explode(',', $owner->dating_location ?? ''))))]);
                         });
                 });
         });
