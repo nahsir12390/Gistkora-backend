@@ -92,7 +92,9 @@ final class ManageDatingInteractions
             // Ending consent must not depend on the peer's current dating eligibility.
             $active = DatingMatch::between($owner->id, $target->id)
                 ->whereKey($matchId)->where('status', 'active')->exists();
-            abort_unless($active, 404);
+            if (! $active) {
+                return;
+            }
             $this->matches->terminate($owner->id, $target->id, 'unmatched');
         });
     }
