@@ -58,7 +58,7 @@ final class DatingAccess
                 ->where('users.dating_birth_date', '>', now()->subYears($preferences->max_age + 1)->toDateString());
         }
         if (filled($preferences?->location_preference)) {
-            $query->whereRaw('LOWER(TRIM(SUBSTRING_INDEX(users.dating_location, ',', -1))) = ?', [mb_strtolower(trim($preferences->location_preference))]);
+            $query->whereRaw("LOWER(TRIM(SUBSTRING_INDEX(users.dating_location, ',', -1))) = ?", [mb_strtolower(trim($preferences->location_preference))]);
         }
         if ($owner->dating_birth_date === null) {
             return $query->whereRaw('1 = 0');
