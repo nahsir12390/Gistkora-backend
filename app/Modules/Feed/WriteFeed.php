@@ -71,16 +71,27 @@ final class WriteFeed
                 abort_unless($post->author_id === $actor->id, 404);
                 $media = DB::table('post_media')->where('post_id', $post->id);
                 $body = array_key_exists('body', $input) ? $input['body'] : $post->body;
-                $this->requireContent($body, $replace ? $stored !== [] : $media->exists());
+                $selective = array_key_exists('remove_image_ids', $input);
+                $remove = $input['remove_image_ids'] ?? [];
+                $target = (clone $media)->whereIn('id', $remove);
+                if ($selective && $target->count() !== count($remove)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['remove_image_ids' => 'One or more images are no longer available on this gist.']);
+                }
+                $remaining = $replace ? 0 : $media->count() - count($remove);
+                if ($remaining + count($stored) > config('feed.image_count')) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['images' => 'Too many images.']);
+                }
+                $this->requireContent($body, $remaining + count($stored) > 0);
                 DB::table('posts')->where('id', $post->id)->update([
                     'body' => $body, 'visibility' => $input['visibility'] ?? $post->visibility, 'updated_at' => now(),
                 ]);
-                if (! $replace) {
+                if (! $replace && ! $selective) {
                     return [];
                 }
 
-                $keys = $media->pluck('object_key')->all();
-                $media->delete();
+                $target = $replace ? $media : $target;
+                $keys = $target->pluck('object_key')->all();
+                $target->delete();
                 $this->insertImages($post->id, $stored);
 
                 return $keys;
