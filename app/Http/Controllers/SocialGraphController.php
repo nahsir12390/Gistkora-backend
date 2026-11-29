@@ -33,6 +33,18 @@ final class SocialGraphController
         return response()->noContent();
     }
 
+    public function summary(Request $request): JsonResponse
+    {
+        $id = $request->user()->id;
+
+        return ApiResponse::success([
+            'followers' => $this->graph->follows($id, true)->reorder()->count(),
+            'following' => $this->graph->follows($id, false)->reorder()->count(),
+            'connections' => $this->graph->connections($id, 'accepted')->reorder()->count(),
+            'incoming_requests' => $this->graph->connections($id, 'pending')->where('edges.requester_id', '!=', $id)->reorder()->count(),
+        ])->header('Cache-Control', 'no-store');
+    }
+
     public function followers(Request $request): JsonResponse
     {
         return $this->followList($request, true);
