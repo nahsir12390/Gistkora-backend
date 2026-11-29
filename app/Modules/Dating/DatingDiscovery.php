@@ -44,7 +44,7 @@ final class DatingDiscovery
     {
         $query = $this->compatibleCandidates($viewer)
             ->join('dating_intentions as intention', 'intention.id', '=', 'dating_profiles.dating_intention_id')
-            ->select('dating_profiles.id', 'intention.slug', 'intention.name');
+            ->select('dating_profiles.id', 'intention.slug', 'intention.name', 'users.dating_birth_date', 'users.dating_location');
 
         return $this->ranking->apply($query
             ->whereNotExists(fn (Builder $interaction) => $interaction->selectRaw('1')->from('dating_interactions')
@@ -70,6 +70,8 @@ final class DatingDiscovery
     {
         return [
             'id' => $row->id,
+            'age' => \Illuminate\Support\Carbon::parse($row->dating_birth_date)->age,
+            'state' => trim(last(explode(',', $row->dating_location))),
             'intention' => ['slug' => $row->slug, 'name' => $row->name],
         ];
     }
