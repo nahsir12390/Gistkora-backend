@@ -47,6 +47,8 @@ class SocialGraphConcurrencyTest extends IsolatedDatabaseTestCase
                     'name' => 'Race fixture',
                     'email' => $fixture.'@example.test',
                     'adult_eligibility_status' => 'verified',
+                    'dating_birth_date' => now()->subYears(26)->toDateString(),
+                    'dating_location' => 'Ikeja, Lagos',
                 ]);
                 $fixtures->table('user_profiles')->insert([
                     'user_id' => $id,
