@@ -11,6 +11,28 @@ use Tests\IsolatedDatabaseTestCase;
 
 class SocialGraphTest extends IsolatedDatabaseTestCase
 {
+    public function test_network_summary_counts_only_own_visible_relationships(): void
+    {
+        $actor = $this->member();
+        $peer = $this->member();
+        $path = '/api/v1/me/network-summary';
+        $this->getJson($path)->assertUnauthorized();
+        $this->putJson($this->peerPath($peer).'/follow', [], $this->asMember($actor))->assertNoContent();
+        $this->putJson($this->peerPath($peer).'/connection', [], $this->asMember($actor))->assertOk();
+        $this->getJson($path, $this->asMember($actor))->assertExactJson(['data' => [
+            'followers' => 0, 'following' => 1, 'connections' => 0, 'incoming_requests' => 0,
+        ]]);
+        $this->getJson($path, $this->asMember($peer))->assertExactJson(['data' => [
+            'followers' => 1, 'following' => 0, 'connections' => 0, 'incoming_requests' => 1,
+        ]]);
+        $this->postJson($this->peerPath($actor).'/connection/accept', [], $this->asMember($peer))->assertNoContent();
+        $this->getJson($path, $this->asMember($peer))->assertJsonPath('data.connections', 1)->assertJsonPath('data.incoming_requests', 0);
+        $this->putJson($this->peerPath($actor).'/block', [], $this->asMember($peer))->assertNoContent();
+        $this->getJson($path, $this->asMember($peer))->assertExactJson(['data' => [
+            'followers' => 0, 'following' => 0, 'connections' => 0, 'incoming_requests' => 0,
+        ]]);
+    }
+
     public function test_follow_is_idempotent_directional_and_independent_from_connections(): void
     {
         $actor = $this->member();
