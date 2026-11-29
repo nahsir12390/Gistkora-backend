@@ -137,13 +137,13 @@ final class SocialGraph
         return DB::table('user_blocks')->where('blocker_id', $viewer)->select('blocked_id')->orderBy('blocked_id');
     }
 
-    public function status(User $actor, User $peer): array
+    public function status(User $actor, User $peer, bool $datingMatchContext = false): array
     {
         $this->requireAvailable($actor, $peer);
         $following = $this->followEdge($actor->id, $peer->id)->exists();
         $followedBy = $this->followEdge($peer->id, $actor->id)->exists();
         $connection = Connection::between($actor->id, $peer->id)->first();
-        abort_unless($following || $followedBy || $connection || $this->hasPublicProfile($peer), 404);
+        abort_unless($datingMatchContext || $following || $followedBy || $connection || $this->hasPublicProfile($peer), 404);
 
         return [
             'following' => $following,
