@@ -77,7 +77,10 @@ final class FeedController
 
     public function edit(Request $request): JsonResponse
     {
-        $input = $request->validate([...$this->postRules($request), 'replace_images' => ['sometimes', 'boolean'], 'remove_image_ids' => ['sometimes', 'array', 'list', 'max:'.config('feed.image_count')], 'remove_image_ids.*' => ['integer', 'distinct', 'min:1']]);
+        $input = $request->validate([...$this->postRules($request), 'replace_images' => ['sometimes', 'boolean'], 'edit_images' => ['sometimes', 'boolean'], 'remove_image_ids' => ['sometimes', 'array', 'list', 'max:'.config('feed.image_count')], 'remove_image_ids.*' => ['integer', 'distinct', 'min:1']]);
+        if ($input['edit_images'] ?? false) {
+            $input['remove_image_ids'] ??= [];
+        }
         $replace = (bool) ($input['replace_images'] ?? false);
         $files = $input['images'] ?? [];
         if ($replace && array_key_exists('remove_image_ids', $input)) {
