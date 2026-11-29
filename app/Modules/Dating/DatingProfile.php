@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class DatingProfile extends Model
 {
-    protected $fillable = ['biography', 'dating_intention_id', 'participation', 'visibility'];
+    protected $fillable = ['biography', 'share_biography', 'dating_display_name', 'dating_intention_id', 'participation', 'visibility'];
 
     protected $attributes = ['participation' => 'opted_out', 'visibility' => 'hidden'];
 
