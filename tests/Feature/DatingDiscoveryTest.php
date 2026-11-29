@@ -157,7 +157,7 @@ class DatingDiscoveryTest extends IsolatedDatabaseTestCase
         $young = $this->member(['dating_birth_date' => now()->subYears(24)->toDateString()]);
         $old = $this->member(['dating_birth_date' => now()->subYears(29)->toDateString()]);
         $missing = $this->member(['dating_birth_date' => null]);
-        $elsewhere = $this->member(['dating_location' => 'Abuja']);
+        $elsewhere = $this->member(['dating_location' => 'Abuja, FCT']);
         $reciprocal = $this->member();
         $reciprocal->preferences()->create(['min_age' => 30, 'max_age' => 40]);
         $headers = $this->headers($viewer);
@@ -175,7 +175,7 @@ class DatingDiscoveryTest extends IsolatedDatabaseTestCase
 
     private function member(array $account = [], array $profile = []): DatingProfile
     {
-        return User::factory()->create(['adult_eligibility_status' => 'verified', 'dating_birth_date' => now()->subYears(26)->toDateString(), 'dating_location' => 'Lagos', ...$account])
+        return User::factory()->create(['adult_eligibility_status' => 'verified', 'dating_birth_date' => now()->subYears(26)->toDateString(), 'dating_location' => 'Ikeja, Lagos', ...$account])
             ->datingProfile()->create([
                 'participation' => 'active',
                 'visibility' => 'discoverable',
