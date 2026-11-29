@@ -37,16 +37,25 @@ final class DatingInteractionLists
         }
 
         $rows = $query->orderByDesc($key)->limit($size + 1)
-            ->get(["$key as edge_id", 'dating_profiles.id as candidate_id']);
+            ->get(["$key as edge_id", 'dating_profiles.id as candidate_id', 'dating_profiles.dating_display_name', 'users.dating_birth_date', 'users.dating_location']);
         $items = $rows->take($size);
 
         return [
             'items' => $items->map(fn (object $item): array => $matches
-                ? ['id' => $item->edge_id, 'candidate_id' => $item->candidate_id]
-                : ['candidate_id' => $item->candidate_id])->all(),
+                ? ['id' => $item->edge_id, ...$this->card($item)]
+                : $this->card($item))->all(),
             'next_cursor' => $rows->count() > $size
                 ? $this->cursor->encode($viewer, 0, $items->last()->edge_id, $purpose)
                 : null,
+        ];
+    }
+    private function card(object $item): array
+    {
+        return [
+            'candidate_id' => $item->candidate_id,
+            'display_name' => $item->dating_display_name,
+            'age' => \Illuminate\Support\Carbon::parse($item->dating_birth_date)->age,
+            'state' => trim(last(explode(',', $item->dating_location))),
         ];
     }
 }
