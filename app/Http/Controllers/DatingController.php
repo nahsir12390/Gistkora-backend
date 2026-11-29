@@ -18,6 +18,8 @@ use Illuminate\Validation\Rule;
 
 final class DatingController
 {
+    private const STATES = ['Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'FCT', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara'];
+
     public function __construct(private ManageDating $dating, private DatingAccess $access) {}
 
     public function status(Request $request): JsonResponse
@@ -50,7 +52,12 @@ final class DatingController
     {
         $input = $request->validate([
             'birth_date' => ['sometimes', 'required', 'date_format:Y-m-d', 'before_or_equal:'.now()->subYears(18)->toDateString(), 'after_or_equal:'.now()->subYears(120)->toDateString()],
-            'location' => ['sometimes', 'required', 'string', 'max:80'],
+            'location' => ['sometimes', 'required', 'string', 'max:80', function ($attribute, $value, $fail) {
+                $parts = explode(',', $value);
+                if (count($parts) !== 2 || blank(trim($parts[0])) || mb_strlen(trim($parts[0])) > 50 || ! in_array(trim($parts[1]), self::STATES, true)) {
+                    $fail('Enter a city or town and a valid Nigerian state or FCT.');
+                }
+            }],
             'biography' => ['sometimes', 'nullable', 'string', 'max:500'],
             'dating_intention_id' => ['sometimes', 'nullable', 'integer', Rule::exists('dating_intentions', 'id')],
             'visibility' => ['sometimes', 'required', Rule::in(['hidden', 'discoverable'])],
@@ -69,7 +76,7 @@ final class DatingController
                 $owner->dating_birth_date = $input['birth_date'];
             }
             if (isset($input['location'])) {
-                $owner->dating_location = trim($input['location']);
+                $owner->dating_location = implode(', ', array_map('trim', explode(',', $input['location'])));
             }
             $owner->save();
             unset($input['birth_date'], $input['location']);
@@ -98,7 +105,7 @@ final class DatingController
         $input = $request->validate([
             'min_age' => ['required_with:max_age', 'nullable', 'integer', 'between:18,120'],
             'max_age' => ['required_with:min_age', 'nullable', 'integer', 'between:18,120', 'gte:min_age'],
-            'location_preference' => ['nullable', 'string', 'max:80'],
+            'location_preference' => ['nullable', 'string', Rule::in(self::STATES)],
             'dating_intention_id' => ['nullable', 'integer', Rule::exists('dating_intentions', 'id')],
             'interest_ids' => ['sometimes', 'array', 'list', 'max:30'],
             'interest_ids.*' => ['required', 'integer', 'distinct', Rule::exists('interests', 'id')],
