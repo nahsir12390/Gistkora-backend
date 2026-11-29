@@ -129,8 +129,8 @@ final class DatingController
         return ApiResponse::success([
             'participation' => $profile->participation,
             'visibility' => $profile->visibility,
-            'profile_complete' => $profile->missingFields() === [],
-            'missing_required_fields' => $profile->missingFields(),
+            'profile_complete' => $this->missingFields($profile, $user) === [],
+            'missing_required_fields' => $this->missingFields($profile, $user),
             'eligible_for_future_discovery' => $this->access->ready($user, $profile),
             'discovery_available' => config('dating.discovery_enabled') && $this->access->ready($user, $profile),
         ])->header('Cache-Control', 'no-store');
@@ -145,8 +145,16 @@ final class DatingController
             'biography' => $profile->biography,
             'dating_intention_id' => $profile->dating_intention_id,
             'visibility' => $profile->visibility,
-            'profile_complete' => $profile->missingFields() === [],
+            'profile_complete' => $this->missingFields($profile, $owner) === [],
         ])->header('Cache-Control', 'no-store');
+    }
+
+    private function missingFields(DatingProfile $profile, User $owner): array
+    {
+        return array_merge($profile->missingFields(), array_keys(array_filter([
+            'birth_date' => $owner->dating_birth_date === null || $owner->dating_birth_date > now()->subYears(18)->toDateString(),
+            'location' => blank($owner->dating_location),
+        ])));
     }
 
     private function preferenceResponse(?DatingPreference $preferences): JsonResponse
