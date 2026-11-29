@@ -15,6 +15,26 @@ class SocialFeedTest extends IsolatedDatabaseTestCase
 {
     private const POSTS = '/api/v1/posts';
 
+    public function test_submission_id_deduplicates_retries_and_is_scoped_to_author(): void
+    {
+        $owner = $this->adult();
+        $other = $this->adult();
+        $input = ['body' => 'Retry me', 'submission_id' => 'e57d42a0-32c4-4bd9-9bc0-8d0d413e9211'];
+        $headers = $this->headers($owner);
+        $id = $this->postJson(self::POSTS, $input, $headers)->assertCreated()->json('data.id');
+        $this->postJson(self::POSTS, $input, $headers)->assertCreated()->assertJsonPath('data.id', $id);
+        $this->postJson(self::POSTS, [...$input, 'body' => 'Different'], $headers)->assertConflict();
+        $this->assertDatabaseCount('posts', 1);
+        $otherId = $this->postJson(self::POSTS, $input, $this->headers($other))->assertCreated()->json('data.id');
+        $this->assertNotEquals($id, $otherId);
+        $this->assertDatabaseCount('posts', 2);
+        $headers = $this->headers($owner);
+        $this->deleteJson(self::POSTS.'/'.$id, [], $headers)->assertNoContent();
+        $this->postJson(self::POSTS, $input, $headers)->assertNotFound();
+        $this->assertDatabaseCount('posts', 2);
+    }
+
+
     public function test_owner_creates_edits_lists_and_deletes_posts_without_leaking_profile_data(): void
     {
         $owner = $this->adult();
