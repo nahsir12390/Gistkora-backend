@@ -124,7 +124,7 @@ class DatingDiscoveryTest extends IsolatedDatabaseTestCase
         $viewer->preferences()->create(['location_preference' => 'Lagos', 'min_age' => 25, 'max_age' => 29])->interests()->attach($interest);
         $same = $this->member(profile: ['dating_intention_id' => $one]);
         $shared = $this->member(profile: ['dating_intention_id' => $two, 'biography' => 'Contains a private contact number']);
-        $shared->preferences()->create(['location_preference' => 'Abuja'])->interests()->attach($interest);
+        $shared->preferences()->create(['location_preference' => 'Lagos'])->interests()->attach($interest);
         $shared->user->profile()->create(['display_name' => 'Private ordinary name', 'visibility' => 'private']);
         $headers = $this->headers($viewer);
         $this->getJson(self::PATH, $headers)->assertJsonPath('data.items.0.id', $same->id);
@@ -148,6 +148,26 @@ class DatingDiscoveryTest extends IsolatedDatabaseTestCase
         $this->getJson(self::PATH, $headers)->assertTooManyRequests()->assertHeader('Retry-After');
     }
 
+    public function test_demographic_preferences_exclude_incompatible_candidates(): void
+    {
+        $this->enableDiscovery();
+        $viewer = $this->member();
+        $viewer->preferences()->create(['min_age' => 25, 'max_age' => 28, 'location_preference' => 'Lagos']);
+        $valid = $this->member(['dating_birth_date' => now()->subYears(28)->toDateString()]);
+        $young = $this->member(['dating_birth_date' => now()->subYears(24)->toDateString()]);
+        $old = $this->member(['dating_birth_date' => now()->subYears(29)->toDateString()]);
+        $missing = $this->member(['dating_birth_date' => null]);
+        $elsewhere = $this->member(['dating_location' => 'Abuja']);
+        $reciprocal = $this->member();
+        $reciprocal->preferences()->create(['min_age' => 30, 'max_age' => 40]);
+        $headers = $this->headers($viewer);
+        $this->getJson(self::PATH, $headers)->assertOk()->assertJsonCount(1, 'data.items')
+            ->assertJsonPath('data.items.0.id', $valid->id);
+        foreach ([$young, $old, $missing, $elsewhere, $reciprocal] as $candidate) {
+            $this->getJson(self::PATH.'/'.$candidate->id, $headers)->assertNotFound();
+        }
+    }
+
     private function enableDiscovery(): void
     {
         config(['dating.discovery_enabled' => true, 'dating.weights' => ['same_intention' => 10, 'shared_interest' => 2]]);
@@ -155,7 +175,7 @@ class DatingDiscoveryTest extends IsolatedDatabaseTestCase
 
     private function member(array $account = [], array $profile = []): DatingProfile
     {
-        return User::factory()->create(['adult_eligibility_status' => 'verified', ...$account])
+        return User::factory()->create(['adult_eligibility_status' => 'verified', 'dating_birth_date' => now()->subYears(26)->toDateString(), 'dating_location' => 'Lagos', ...$account])
             ->datingProfile()->create([
                 'participation' => 'active',
                 'visibility' => 'discoverable',
