@@ -4,6 +4,7 @@ use App\Http\Controllers\AccountController;
 use App\Http\Controllers\CommunityController;
 use App\Http\Controllers\CommunityRoomController;
 use App\Http\Controllers\DatingController;
+use App\Http\Controllers\DatingPhotoController;
 use App\Http\Controllers\DatingDiscoveryController;
 use App\Http\Controllers\DatingInteractionController;
 use App\Http\Controllers\FeedController;
@@ -35,6 +36,13 @@ Route::middleware(['auth:sanctum', 'throttle:account', RestrictMobileSession::cl
         Route::get('/appeals', 'index')->name('appeals');
         Route::post('/appeals', 'submit')->name('submit');
         Route::get('/appeals/{appeal}', 'show')->where('appeal', '[1-9][0-9]{0,17}')->name('show');
+    });
+
+    Route::middleware([DatingDiscoveryEnabled::class, 'can:access-adult-features', 'throttle:dating-discovery'])->get('/dating/discover/{candidate}/photo', [DatingPhotoController::class, 'candidate'])->whereNumber('candidate');
+    Route::middleware('can:access-adult-features')->group(function () {
+        Route::get('/me/dating/photo', [DatingPhotoController::class, 'own']);
+        Route::post('/me/dating/photo', [DatingPhotoController::class, 'upload'])->middleware('throttle:feed-write');
+        Route::delete('/me/dating/photo', [DatingPhotoController::class, 'delete'])->middleware('throttle:feed-write');
     });
 
     Route::middleware([DatingDiscoveryEnabled::class, 'throttle:dating-discovery'])
