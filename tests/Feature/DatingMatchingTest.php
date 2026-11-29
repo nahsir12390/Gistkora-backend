@@ -219,7 +219,7 @@ class DatingMatchingTest extends IsolatedDatabaseTestCase
 
     private function profile(array $account = [], array $profile = []): DatingProfile
     {
-        return User::factory()->create(['adult_eligibility_status' => 'verified', ...$account])->datingProfile()->create([
+        return User::factory()->create(['adult_eligibility_status' => 'verified', 'dating_birth_date' => now()->subYears(26)->toDateString(), 'dating_location' => 'Lagos', ...$account])->datingProfile()->create([
             'participation' => 'active', 'visibility' => 'discoverable', 'biography' => 'Ready',
             'dating_intention_id' => DB::table('dating_intentions')->min('id'), ...$profile,
         ]);
