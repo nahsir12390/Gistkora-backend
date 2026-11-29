@@ -58,6 +58,8 @@ final class DatingController
                     $fail('Enter a city or town and a valid Nigerian state or FCT.');
                 }
             }],
+            'dating_display_name' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'share_biography' => ['sometimes', 'boolean:strict'],
             'biography' => ['sometimes', 'nullable', 'string', 'max:500'],
             'dating_intention_id' => ['sometimes', 'nullable', 'integer', Rule::exists('dating_intentions', 'id')],
             'visibility' => ['sometimes', 'required', Rule::in(['hidden', 'discoverable'])],
@@ -149,6 +151,8 @@ final class DatingController
             'birth_date' => $owner->dating_birth_date,
             'location' => $owner->dating_location,
             'age' => $owner->dating_birth_date ? \Illuminate\Support\Carbon::parse($owner->dating_birth_date)->age : null,
+            'dating_display_name' => $profile->dating_display_name,
+            'share_biography' => (bool) $profile->share_biography,
             'biography' => $profile->biography,
             'dating_intention_id' => $profile->dating_intention_id,
             'visibility' => $profile->visibility,
