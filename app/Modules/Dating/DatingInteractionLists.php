@@ -44,7 +44,7 @@ final class DatingInteractionLists
 
         return [
             'items' => $items->map(fn (object $item): array => $matches
-                ? ['id' => $item->edge_id, ...$this->card($item), 'peer_user_id' => $item->peer_id, 'relationship' => $this->graph->status(User::findOrFail($viewer), User::findOrFail($item->peer_id))]
+                ? ['id' => $item->edge_id, ...$this->card($item), 'peer_user_id' => $item->peer_id, 'relationship' => $this->graph->status(User::findOrFail($viewer), User::findOrFail($item->peer_id), datingMatchContext: true)]
                 : $this->card($item))->all(),
             'next_cursor' => $rows->count() > $size
                 ? $this->cursor->encode($viewer, 0, $items->last()->edge_id, $purpose)
