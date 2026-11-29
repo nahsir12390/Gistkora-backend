@@ -148,6 +148,8 @@ final class SocialGraph
         return [
             'following' => $following,
             'followed_by' => $followedBy,
+            'can_follow' => $this->hasPublicProfile($peer) && (bool) $peer->profile->allow_follows,
+            'can_request_connection' => (bool) $peer->profile?->allow_connection_requests,
             'connection' => match (true) {
                 $connection === null => 'none',
                 $connection->status === 'accepted' => 'connected',
