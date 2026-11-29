@@ -129,6 +129,36 @@ class DatingFoundationTest extends IsolatedDatabaseTestCase
         $profile->preferences()->create(['min_age' => 21]);
     }
 
+    public function test_dating_demographics_validate_and_remain_owner_private(): void
+    {
+        $owner = $this->adult();
+        $viewer = $this->adult();
+        $owner->profile()->create(['username' => 'datingowner', 'display_name' => 'Dating Owner', 'visibility' => 'public']);
+        $headers = $this->headers($owner);
+        $birth = now()->subYears(25)->toDateString();
+
+        foreach ([now()->subYears(17)->toDateString(), now()->addDay()->toDateString(), 'invalid', now()->subYears(121)->toDateString()] as $invalid) {
+            $this->patchJson(self::BASE.'/profile', ['birth_date' => $invalid], $headers)
+                ->assertUnprocessable()->assertJsonValidationErrors(['birth_date'], 'error.fields');
+        }
+        $this->patchJson(self::BASE.'/profile', ['birth_date' => $birth, 'location' => 'Keffi, Nasarawa'], $headers)
+            ->assertOk()->assertJsonPath('data.birth_date', $birth)->assertJsonPath('data.age', 25)
+            ->assertJsonPath('data.location', 'Keffi, Nasarawa');
+        $this->patchJson(self::BASE.'/profile', ['birth_date' => $birth], $headers)->assertOk();
+        $this->patchJson(self::BASE.'/profile', ['birth_date' => now()->subYears(26)->toDateString()], $headers)->assertConflict();
+        $this->deleteJson(self::BASE.'/profile', [], $headers)->assertNoContent();
+        $this->patchJson(self::BASE.'/profile', ['birth_date' => now()->subYears(26)->toDateString()], $headers)->assertConflict();
+        $this->getJson(self::BASE.'/profile', $headers)->assertOk()->assertJsonPath('data.birth_date', $birth);
+        $this->assertArrayNotHasKey('dating_birth_date', $owner->refresh()->toArray());
+        $this->assertArrayNotHasKey('dating_location', $owner->toArray());
+        $viewerHeaders = $this->headers($viewer);
+        $this->getJson('/api/v1/profiles/datingowner', $viewerHeaders)->assertOk()
+            ->assertJsonMissingPath('data.birth_date')->assertJsonMissingPath('data.dating_birth_date')
+            ->assertJsonMissingPath('data.dating_location');
+        $this->getJson(self::BASE.'/profile?user_id='.$owner->id, $viewerHeaders)
+            ->assertOk()->assertJsonPath('data.birth_date', null)->assertJsonPath('data.location', null);
+    }
+
     private function adult(): User
     {
         return User::factory()->create(['adult_eligibility_status' => 'verified']);
