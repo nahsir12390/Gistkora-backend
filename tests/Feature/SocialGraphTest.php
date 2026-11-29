@@ -22,6 +22,7 @@ class SocialGraphTest extends IsolatedDatabaseTestCase
         $this->putJson($path.'/follow', [], $headers)->assertNoContent();
         $this->getJson($path.'/relationship', $headers)->assertExactJson(['data' => [
             'following' => true, 'followed_by' => false, 'connection' => 'none',
+            'can_follow' => true, 'can_request_connection' => true,
         ]]);
         $this->getJson('/api/v1/me/followers', $this->asMember($peer))->assertJsonPath('data.items.0.user_id', $actor->id);
         $this->assertDatabaseCount('follows', 1);
@@ -122,6 +123,7 @@ class SocialGraphTest extends IsolatedDatabaseTestCase
         $this->assertDatabaseCount('user_blocks', 0);
         $this->getJson($peerPath.'/relationship', $this->asMember($actor))->assertExactJson(['data' => [
             'following' => false, 'followed_by' => false, 'connection' => 'none',
+            'can_follow' => true, 'can_request_connection' => true,
         ]]);
     }
 
