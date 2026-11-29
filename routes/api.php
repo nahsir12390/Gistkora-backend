@@ -96,6 +96,7 @@ Route::middleware(['auth:sanctum', 'throttle:account', RestrictMobileSession::cl
         });
 
         Route::middleware('can:access-adult-features')->controller(SocialGraphController::class)->group(function () {
+            Route::get('/me/network-summary', 'summary');
             Route::get('/me/followers', 'followers');
             Route::get('/me/following', 'following');
             Route::get('/me/connections', 'connections');
