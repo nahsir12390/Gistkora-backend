@@ -1,0 +1,125 @@
+<?php
+
+namespace App\Modules\Messaging;
+
+use App\Modules\Feed\FeedPage;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+final class ReadConversations
+{
+    public function __construct(private ConversationAccess $access, private FeedPage $pages) {}
+
+    public function inbox(int $viewer, bool $archived, int $size, ?string $cursor): array
+    {
+        $query = $this->summaries($viewer)->where('own.archived', $archived);
+        if ($cursor !== null) {
+            try {
+                $data = json_decode(Crypt::decryptString($cursor), true);
+            } catch (DecryptException) {
+                $data = null;
+            }
+            if (($data['scope'] ?? null) !== 'inbox-v1' || ($data['viewer'] ?? null) !== $viewer
+                || ($data['archived'] ?? null) !== $archived || ! is_int($data['last'] ?? null)
+                || ! is_int($data['id'] ?? null) || $data['last'] < 0 || $data['id'] < 1) {
+                throw ValidationException::withMessages(['cursor' => 'The inbox cursor is invalid.']);
+            }
+            $query->where(fn (Builder $after) => $after->where('conversations.last_message_id', '<', $data['last'])
+                ->orWhere(fn (Builder $tie) => $tie->where('conversations.last_message_id', $data['last'])->where('conversations.id', '<', $data['id'])));
+        }
+        $rows = $query->orderByDesc('conversations.last_message_id')->orderByDesc('conversations.id')->limit($size + 1)->get();
+        $items = $rows->take($size);
+        $last = $items->last();
+
+        return [
+            'items' => $items->map($this->summary(...)),
+            'next_cursor' => $rows->count() > $size ? Crypt::encryptString(json_encode([
+                'scope' => 'inbox-v1', 'viewer' => $viewer, 'archived' => $archived, 'last' => $last->last_message_id, 'id' => $last->id,
+            ], JSON_THROW_ON_ERROR)) : null,
+        ];
+    }
+
+    public function detail(int $viewer, int $id): array
+    {
+        $row = $this->summaries($viewer)->where('conversations.id', $id)->first();
+        abort_if($row === null, 404);
+
+        return $this->summary($row);
+    }
+
+    public function history(int $viewer, int $id, int $size, ?string $cursor, ?int $after): array
+    {
+        $visible = $this->access->visible($viewer)->where('conversations.id', $id);
+        abort_unless($visible->exists(), 404);
+        $messages = DB::table('private_messages')->where('conversation_id', $id)
+            ->whereExists($visible->selectRaw('1'))->select('id', 'conversation_id', 'sender_id', 'type', 'created_at', 'deleted_at')
+            ->selectRaw('CASE WHEN deleted_at IS NULL THEN body ELSE NULL END AS body');
+        if (config('communications.voice_enabled')) {
+            $messages->leftJoin('private_message_audio as audio', 'audio.message_id', '=', 'private_messages.id');
+            $messages->select('private_messages.id', 'conversation_id', 'sender_id', 'type', 'private_messages.created_at', 'deleted_at',
+                'audio.duration_ms', 'audio.size_bytes', 'audio.mime_type')->selectRaw('CASE WHEN deleted_at IS NULL THEN body ELSE NULL END AS body');
+        } else {
+            $messages->where('type', '<>', 'voice');
+        }
+        if ($after === null) {
+            $page = $this->pages->read($messages, 'private_messages.id', $viewer, 'private-messages:'.$id, $size, $cursor);
+            $page['items'] = $page['items']->map($this->message(...));
+
+            return $page;
+        }
+
+        $rows = $messages->where('id', '>', $after)->orderBy('id')->limit($size + 1)->get();
+        $items = $rows->take($size);
+
+        return ['items' => $items->map($this->message(...)), 'next_after_id' => $items->last()?->id ?? $after, 'has_more' => $rows->count() > $size];
+    }
+
+    public function message(object $row): array
+    {
+        $message = [
+            'id' => $row->id, 'sender_id' => $row->sender_id, 'type' => $row->type,
+            'body' => $row->deleted_at === null && $row->type === 'text' ? $row->body : null, 'created_at' => $row->created_at,
+            'deleted' => $row->deleted_at !== null,
+        ];
+        if ($row->type === 'voice' && $row->deleted_at === null && isset($row->duration_ms)) {
+            $message['audio'] = [
+                'duration_ms' => $row->duration_ms, 'size_bytes' => $row->size_bytes, 'mime_type' => $row->mime_type,
+                'path' => '/api/v1/conversations/'.$row->conversation_id.'/messages/'.$row->id.'/audio',
+            ];
+        }
+
+        return $message;
+    }
+
+    private function summaries(int $viewer): Builder
+    {
+        $unread = DB::table('private_messages')->whereColumn('conversation_id', 'conversations.id')
+            ->whereColumn('sender_id', 'peer.id')->whereColumn('id', '>', 'own.last_read_id')->whereNull('deleted_at');
+        if (! config('communications.voice_enabled')) {
+            $unread->where('type', '<>', 'voice');
+        }
+
+        return $this->access->visible($viewer)
+            ->join('private_conversation_participants as theirs', fn ($join) => $join->on('theirs.conversation_id', '=', 'conversations.id')->on('theirs.user_id', '=', 'peer.id'))
+            ->select('conversations.id', 'conversations.last_message_id', 'conversations.updated_at', 'peer.id as peer_id',
+                'own.last_delivered_id', 'own.last_read_id', 'own.archived', 'own.muted',
+                'theirs.last_delivered_id as peer_delivered_id', 'theirs.last_read_id as peer_read_id')
+            ->selectSub($unread->selectRaw('COUNT(*)'), 'unread_count');
+    }
+
+    private function summary(object $row): array
+    {
+        return [
+            'id' => $row->id, 'peer_id' => $row->peer_id, 'last_message_id' => $row->last_message_id ?: null,
+            'updated_at' => $row->updated_at, 'unread_count' => $row->unread_count,
+            'archived' => (bool) $row->archived, 'muted' => (bool) $row->muted,
+            'receipts' => [
+                'last_delivered_id' => $row->last_delivered_id ?: null, 'last_read_id' => $row->last_read_id ?: null,
+                'peer_delivered_id' => $row->peer_delivered_id ?: null, 'peer_read_id' => $row->peer_read_id ?: null,
+            ],
+        ];
+    }
+}

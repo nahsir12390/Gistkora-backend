@@ -1,0 +1,76 @@
+<?php
+
+namespace App\Modules\Dating;
+
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+
+final class DatingDiscovery
+{
+    public function __construct(
+        private DatingAccess $access,
+        private DiscoveryRanking $ranking,
+        private DiscoveryCursor $cursor,
+    ) {}
+
+    public function page(int $viewer, int $size, ?string $encodedCursor): array
+    {
+        $query = DB::query()->fromSub($this->candidates($viewer), 'ranked');
+        if ($encodedCursor !== null) {
+            $position = $this->cursor->decode($viewer, $encodedCursor);
+            $query->where(fn (Builder $after) => $after->where('score', '<', $position['score'])
+                ->orWhere(fn (Builder $tie) => $tie->where('score', $position['score'])->where('id', '>', $position['id'])));
+        }
+
+        $rows = $query->orderByDesc('score')->orderBy('id')->limit($size + 1)->get();
+        $items = $rows->take($size);
+        $last = $items->last();
+
+        return [
+            'items' => $items->map($this->serialize(...))->all(),
+            'next_cursor' => $rows->count() > $size ? $this->cursor->encode($viewer, (int) $last->score, $last->id) : null,
+        ];
+    }
+
+    public function detail(int $viewer, string $candidate): array
+    {
+        $row = $this->candidates($viewer)->where('dating_profiles.id', $candidate)->first();
+        abort_if($row === null, 404);
+
+        return $this->serialize($row);
+    }
+
+    private function candidates(int $viewer): Builder
+    {
+        $query = $this->compatibleCandidates($viewer)
+            ->join('dating_intentions as intention', 'intention.id', '=', 'dating_profiles.dating_intention_id')
+            ->select('dating_profiles.id', 'intention.slug', 'intention.name');
+
+        return $this->ranking->apply($query
+            ->whereNotExists(fn (Builder $interaction) => $interaction->selectRaw('1')->from('dating_interactions')
+                ->where('actor_id', $viewer)->whereColumn('target_id', 'dating_profiles.user_id')->where('active_slot', 1)
+                ->where(fn (Builder $active) => $active->where('type', 'like')->orWhere('suppressed_until', '>', now())))
+            ->whereNotExists(fn (Builder $match) => $match->selectRaw('1')->from('dating_matches')
+                ->whereRaw('lower_user_id = LEAST(?, dating_profiles.user_id)', [$viewer])
+                ->whereRaw('higher_user_id = GREATEST(?, dating_profiles.user_id)', [$viewer])));
+    }
+
+    public function compatibleCandidates(int $viewer): Builder
+    {
+        abort_unless($this->access->eligibleProfiles()->where('dating_profiles.user_id', $viewer)->exists(), 403);
+
+        // Recheck requester readiness in the same statement that reads candidates.
+        $requester = $this->access->eligibleProfiles()->where('dating_profiles.user_id', $viewer)
+            ->select('dating_profiles.id', 'dating_profiles.dating_intention_id');
+
+        return $this->ranking->compatible($this->access->eligibleCandidates($viewer)->crossJoinSub($requester, 'viewer'));
+    }
+
+    private function serialize(object $row): array
+    {
+        return [
+            'id' => $row->id,
+            'intention' => ['slug' => $row->slug, 'name' => $row->name],
+        ];
+    }
+}

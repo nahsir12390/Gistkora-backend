@@ -1,0 +1,19 @@
+# Notifications
+
+The persistent inbox currently supports text and voice messages, incoming and accepted connections, mutual dating matches, comments on owned personal and community posts, and community membership approvals. No high-volume room notifications are emitted. A notification only routes to a resource the viewer can currently access. Muting or disabling a category suppresses new notices and hides existing entries while the restriction holds. Push is opt-in and off by default for each user. The category preferences are `messages`, `connections`, `dating`, `feed`, `communities` and `push`.
+
+For review, propose persistent in-app notices for confirmed account security actions and final account-status decisions, independent of optional category toggles. Approval is needed for the exact triggers, delivery to restricted accounts and permitted wording. Keep evidence and report details in the authorized safety workflow. Phase 9B has no essential-notice producer.
+
+## Firebase and devices
+
+`IN_APP_NOTIFICATIONS_ENABLED` and `PUSH_NOTIFICATIONS_ENABLED` both default to false.
+
+Private voice notes, in-app notifications and push are independent flags with defaults of false. Push uses the inbox as its event source, so enable both notification flags for delivery. Set `FIREBASE_PROJECT_ID` and `FIREBASE_CREDENTIALS_PATH` to an operator-managed service account JSON file outside the repository. Restrict filesystem access and grant it the minimum project permission for FCM sending. Enable the Firebase Cloud Messaging API. The provider uses OAuth 2.0 service-account JWT exchange and HTTP v1. It encrypts cached bearer tokens and never returns registration tokens via API. [FCM HTTP v1](https://firebase.google.com/docs/cloud-messaging/send/v1-api) · [Google service accounts](https://developers.google.com/identity/protocols/oauth2/service-account)
+
+Configure Flutter Firebase for each app and environment. On Android configure the app in Firebase and request Android 13+ notification permission where applicable. On iOS configure Firebase/APNs credentials and entitlements and request permission. Generate one installation UUID, register the OS-specific FCM token and send updates when the token rotates or the account changes. Deregister on opt-out or logout when possible. Server logout removes registrations tied to the revoked Sanctum token. Account changes transfer the registration token atomically away from the previous account. Keep Firebase registration tokens out of client analytics, API logging and APM request capture. Tapping a notice refreshes REST and displays only content the server authorizes.
+
+## Queue operation
+
+Run `php artisan queue:work database --queue=push-notifications --timeout=75 --tries=4` under a supervisor and set the database queue reservation timeout above 75 seconds. Monitor backlog, failed jobs and permanent outcomes. Use `php artisan queue:failed` and selectively retry with `php artisan queue:retry <id>` after correcting the cause. Recheck flags, session, preferences, resource visibility and unread status before delivery. Registry transfer and push are serialized on the device row. Transient errors receive bounded retries with exponential delay and provider Retry-After. Identified unregistered tokens are removed. A worker crash after FCM acceptance can yield duplicate pushes. If enqueue fails after the transaction commits, the inbox entry remains and the queue failure is reported. [FCM error codes](https://firebase.google.com/docs/cloud-messaging/error-codes)
+
+Push contains only a generic title and body and refresh action. It carries no private content, resource IDs or authentication secrets. OS notices already delivered may remain visible. Monitor database queue/notification growth, worker capacity and service quotas. Approve notification and delivery retention and any production access to delivery logs before launch. Live Android/iOS delivery requires a real smoke test.

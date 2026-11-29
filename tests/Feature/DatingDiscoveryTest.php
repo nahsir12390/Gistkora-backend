@@ -1,0 +1,174 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Modules\Dating\DatingProfile;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Tests\IsolatedDatabaseTestCase;
+
+class DatingDiscoveryTest extends IsolatedDatabaseTestCase
+{
+    private const PATH = '/api/v1/dating/discover';
+
+    public function test_discovery_is_authenticated_and_disabled_by_default(): void
+    {
+        config(['dating.discovery_enabled' => false]);
+        $viewer = $this->member();
+        $other = $this->member();
+        $this->getJson(self::PATH)->assertUnauthorized();
+
+        $headers = $this->headers($viewer);
+        $this->getJson(self::PATH, $headers)->assertNotFound();
+        $this->getJson(self::PATH.'/'.$other->id, $headers)->assertNotFound();
+        $this->getJson('/api/v1/me/dating/discovery-settings', $headers)->assertOk()
+            ->assertJsonPath('data.eligible_for_future_discovery', true)->assertJsonPath('data.discovery_available', false);
+    }
+
+    public function test_requesters_must_be_verified_and_have_a_ready_profile(): void
+    {
+        $this->enableDiscovery();
+        $target = $this->member();
+        $notReady = [
+            $this->member(['adult_eligibility_status' => 'review_required', 'age_declaration' => 'self_declared_adult']),
+            $this->member(['age_declaration' => 'underage']),
+            $this->member(['account_status' => 'suspended']),
+            $this->member(profile: ['participation' => 'paused']),
+            $this->member(profile: ['participation' => 'opted_out', 'visibility' => 'hidden']),
+            $this->member(profile: ['biography' => '    ']),
+            $this->member(profile: ['dating_intention_id' => null]),
+        ];
+
+        foreach ($notReady as $profile) {
+            $headers = $this->headers($profile);
+            $this->getJson(self::PATH, $headers)->assertForbidden();
+            $this->getJson(self::PATH.'/'.$target->id, $headers)->assertForbidden();
+        }
+    }
+
+    public function test_all_candidate_paths_share_eligibility_and_bidirectional_block_filters(): void
+    {
+        $this->enableDiscovery();
+        $viewer = $this->member();
+        $visible = $this->member();
+        $blocked = $this->member();
+        $blockedBy = $this->member();
+        DB::table('user_blocks')->insert([
+            ['blocker_id' => $viewer->user_id, 'blocked_id' => $blocked->user_id, 'created_at' => now()],
+            ['blocker_id' => $blockedBy->user_id, 'blocked_id' => $viewer->user_id, 'created_at' => now()],
+        ]);
+        $hidden = [
+            $viewer, $blocked, $blockedBy,
+            $this->member(['account_status' => 'suspended']),
+            $this->member(['age_declaration' => 'underage']),
+            $this->member(['adult_eligibility_status' => 'review_required', 'age_declaration' => 'self_declared_adult']),
+            $this->member(['adult_eligibility_status' => 'pending']),
+            $this->member(profile: ['participation' => 'paused']),
+            $this->member(profile: ['participation' => 'opted_out', 'visibility' => 'hidden']),
+            $this->member(profile: ['visibility' => 'hidden']),
+            $this->member(profile: ['biography' => '   ']),
+            $this->member(profile: ['dating_intention_id' => null]),
+        ];
+        $headers = $this->headers($viewer);
+        $this->getJson(self::PATH, $headers)->assertOk()
+            ->assertJsonCount(1, 'data.items')->assertJsonPath('data.items.0.id', $visible->id);
+        foreach ($hidden as $candidate) {
+            $this->getJson(self::PATH.'/'.$candidate->id, $headers)->assertNotFound();
+        }
+
+        $visible->update(['participation' => 'paused']);
+        $this->getJson(self::PATH, $headers)->assertJsonCount(0, 'data.items');
+        $this->getJson(self::PATH.'/'.$visible->id, $headers)->assertNotFound();
+        $visible->update(['participation' => 'opted_out', 'visibility' => 'hidden']);
+        $this->getJson(self::PATH, $headers)->assertJsonCount(0, 'data.items');
+    }
+
+    public function test_mutual_intentions_filter_and_shared_interests_rank_with_stable_cursor_pagination(): void
+    {
+        $this->enableDiscovery();
+        [$one, $two] = DB::table('dating_intentions')->orderBy('id')->pluck('id')->take(2)->all();
+        [$interestA, $interestB] = DB::table('interests')->orderBy('id')->pluck('id')->take(2)->all();
+        $viewer = $this->member(profile: ['dating_intention_id' => $one]);
+        $viewer->preferences()->create(['dating_intention_id' => $two])->interests()->attach([$interestA, $interestB]);
+        $low = $this->member(profile: ['dating_intention_id' => $two]);
+        $top = $this->member(profile: ['dating_intention_id' => $two]);
+        $tie = $this->member(profile: ['dating_intention_id' => $two]);
+        foreach ([$top, $tie] as $candidate) {
+            $candidate->preferences()->create(['dating_intention_id' => $one])->interests()->attach([$interestA, $interestB]);
+        }
+        $conflict = $this->member(profile: ['dating_intention_id' => $two]);
+        $conflict->preferences()->create(['dating_intention_id' => $two]);
+        $wrongIntention = $this->member(profile: ['dating_intention_id' => $one]);
+        $headers = $this->headers($viewer);
+        $cursor = null;
+        foreach ([$top, $tie, $low] as $candidate) {
+            $url = self::PATH.'?per_page=1'.($cursor !== null ? '&cursor='.rawurlencode($cursor) : '');
+            $response = $this->getJson($url, $headers)->assertOk()->assertJsonCount(1, 'data.items')
+                ->assertJsonPath('data.items.0.id', $candidate->id)->assertJsonMissingPath('data.items.0.score');
+            $cursor = $response->json('data.next_cursor');
+        }
+        $this->assertNull($cursor);
+        $this->getJson(self::PATH.'/'.$conflict->id, $headers)->assertNotFound();
+        $this->getJson(self::PATH.'/'.$wrongIntention->id, $headers)->assertNotFound();
+        $this->getJson(self::PATH.'?cursor=tampered', $headers)->assertUnprocessable()
+            ->assertJsonValidationErrors(['cursor'], 'error.fields');
+    }
+
+    public function test_ranking_weights_and_minimal_serialization(): void
+    {
+        $this->enableDiscovery();
+        [$one, $two] = DB::table('dating_intentions')->orderBy('id')->pluck('id')->take(2)->all();
+        $interest = DB::table('interests')->value('id');
+        $viewer = $this->member(profile: ['dating_intention_id' => $one]);
+        $viewer->preferences()->create(['location_preference' => 'Lagos', 'min_age' => 25, 'max_age' => 29])->interests()->attach($interest);
+        $same = $this->member(profile: ['dating_intention_id' => $one]);
+        $shared = $this->member(profile: ['dating_intention_id' => $two, 'biography' => 'Contains a private contact number']);
+        $shared->preferences()->create(['location_preference' => 'Abuja'])->interests()->attach($interest);
+        $shared->user->profile()->create(['display_name' => 'Private ordinary name', 'visibility' => 'private']);
+        $headers = $this->headers($viewer);
+        $this->getJson(self::PATH, $headers)->assertJsonPath('data.items.0.id', $same->id);
+        config(['dating.weights.same_intention' => 0]);
+        $this->getJson(self::PATH, $headers)->assertJsonPath('data.items.0.id', $shared->id);
+        $intention = DB::table('dating_intentions')->where('id', $two)->first();
+        $this->getJson(self::PATH.'/'.$shared->id, $headers)->assertOk()->assertExactJson(['data' => [
+            'id' => $shared->id, 'intention' => ['slug' => $intention->slug, 'name' => $intention->name],
+        ]]);
+    }
+
+    public function test_candidate_lookup_and_list_share_the_discovery_rate_limit(): void
+    {
+        $this->enableDiscovery();
+        $viewer = $this->member();
+        $headers = $this->headers($viewer);
+        $this->freezeSecond();
+        for ($attempt = 0; $attempt < 30; $attempt++) {
+            $this->getJson(self::PATH.'/999999999', $headers)->assertNotFound();
+        }
+        $this->getJson(self::PATH, $headers)->assertTooManyRequests()->assertHeader('Retry-After');
+    }
+
+    private function enableDiscovery(): void
+    {
+        config(['dating.discovery_enabled' => true, 'dating.weights' => ['same_intention' => 10, 'shared_interest' => 2]]);
+    }
+
+    private function member(array $account = [], array $profile = []): DatingProfile
+    {
+        return User::factory()->create(['adult_eligibility_status' => 'verified', ...$account])
+            ->datingProfile()->create([
+                'participation' => 'active',
+                'visibility' => 'discoverable',
+                'biography' => 'Dating biography',
+                'dating_intention_id' => DB::table('dating_intentions')->min('id'),
+                ...$profile,
+            ]);
+    }
+
+    private function headers(DatingProfile $profile): array
+    {
+        Auth::forgetGuards();
+
+        return ['Authorization' => 'Bearer '.$profile->user->createToken('test')->plainTextToken];
+    }
+}
