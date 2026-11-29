@@ -132,7 +132,7 @@ class DatingDiscoveryTest extends IsolatedDatabaseTestCase
         $this->getJson(self::PATH, $headers)->assertJsonPath('data.items.0.id', $shared->id);
         $intention = DB::table('dating_intentions')->where('id', $two)->first();
         $this->getJson(self::PATH.'/'.$shared->id, $headers)->assertOk()->assertExactJson(['data' => [
-            'id' => $shared->id, 'age' => 26, 'state' => 'Lagos', 'intention' => ['slug' => $intention->slug, 'name' => $intention->name],
+            'id' => $shared->id, 'display_name' => null, 'biography' => null, 'age' => 26, 'state' => 'Lagos', 'intention' => ['slug' => $intention->slug, 'name' => $intention->name],
         ]]);
     }
 
