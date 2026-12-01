@@ -6,7 +6,7 @@ Deploy the backend development branch as a Render Docker Web Service. Use an emp
 
 - Repository and branch are Gistkora-backend and fix/dating-demographics.
 - Runtime is Docker, Dockerfile path is ./Dockerfile, and health check is /api/v1/health.
-- Set APP_ENV=production, APP_DEBUG=false, and APP_URL to the Render HTTPS origin.
+- Set APP_ENV=production, APP_DEBUG=false, APP_URL to the Render HTTPS origin, and SESSION_SECURE_COOKIE=true. Laravel uses the HTTPS scheme for generated admin asset and Livewire URLs when the production APP_URL is HTTPS.
 - Generate a new APP_KEY privately and set it on Render. Keep it stable across deployments.
 - Set DB_CONNECTION=pgsql and DB_URL to the private direct Neon connection URL. Set DB_SSLMODE=require and retain the TLS setting in the URL. Use a dedicated staging role that owns the staging database and can run migrations.
 - Set GOOGLE_CLIENT_IDS and GOOGLE_PRESENTER_CLIENT_IDS for the approved mobile build. Flutter's Google exchange uses a public client ID and requires no Google client secret.
