@@ -30,7 +30,22 @@ final class GoogleIdTokenVerifier implements GoogleTokenVerifier
         }
 
         try {
+            $header = JWT::jsonDecode(JWT::urlsafeB64Decode(explode('.', $token, 2)[0]));
+        } catch (InvalidArgumentException|UnexpectedValueException|DomainException|TypeError) {
+            throw $this->invalidToken();
+        }
+
+        $keyId = $header->kid ?? null;
+        if (($header->alg ?? null) !== 'RS256' || ! is_string($keyId) || $keyId === '' || strlen($keyId) > 128) {
+            throw $this->invalidToken();
+        }
+
+        try {
+            $wasCached = Cache::has('identity.google.jwks');
             $keys = JWK::parseKeySet($this->jwks(), 'RS256');
+            if (! isset($keys[$keyId]) && $wasCached && Cache::add('identity.google.jwks.refresh', true, 60)) {
+                $keys = JWK::parseKeySet($this->jwks(refresh: true), 'RS256');
+            }
         } catch (InvalidArgumentException|UnexpectedValueException|DomainException|TypeError) {
             Cache::forget('identity.google.jwks');
             throw $this->unavailable();
@@ -65,9 +80,9 @@ final class GoogleIdTokenVerifier implements GoogleTokenVerifier
         return new VerifiedGoogleIdentity($claims->sub, strtolower($claims->email), $name ?: null);
     }
 
-    private function jwks(): array
+    private function jwks(bool $refresh = false): array
     {
-        return Cache::remember('identity.google.jwks', now()->addMinutes(5), function (): array {
+        $fetch = function (): array {
             try {
                 $keys = Http::acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(5)
                     ->get(self::JWKS_URL)->throw()->json();
@@ -80,7 +95,16 @@ final class GoogleIdTokenVerifier implements GoogleTokenVerifier
             }
 
             return $keys;
-        });
+        };
+
+        if (! $refresh) {
+            return Cache::remember('identity.google.jwks', now()->addMinutes(5), $fetch);
+        }
+
+        $keys = $fetch();
+        Cache::put('identity.google.jwks', $keys, now()->addMinutes(5));
+
+        return $keys;
     }
 
     private function invalidToken(): ApiException

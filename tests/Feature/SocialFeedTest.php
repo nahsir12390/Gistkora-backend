@@ -34,7 +34,6 @@ class SocialFeedTest extends IsolatedDatabaseTestCase
         $this->assertDatabaseCount('posts', 2);
     }
 
-
     public function test_owner_creates_edits_lists_and_deletes_posts_without_leaking_profile_data(): void
     {
         $owner = $this->adult();

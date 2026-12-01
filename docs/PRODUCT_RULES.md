@@ -18,7 +18,7 @@ Open choices are recorded in [Decisions](DECISIONS.md).
 - Account status is `active` or `suspended`. Suspended accounts are denied sign-in and protected account reads. An existing session can still log out.
 - Profile onboarding starts at `pending` and completes with a username and display name. Biography, photo, and interests are optional. Profile completion and adult verification are independent.
 - Ordinary profiles and interest sharing default to private. Cross-account profile and photo reads require active, verified adult accounts and an explicitly public, complete profile.
-- Adult eligibility requires age 18 or older. `pending` means no declaration has been recorded. `review_required` means an adult claim is awaiting trusted verification. `rejected` means an underage declaration in Phase 3. `verified` requires an approved verification process and is the only state that permits adult access. Legacy `ineligible` is reported as `rejected`.
+- Adult eligibility requires age 18 or older. `pending` means no declaration has been recorded. `review_required` means an adult claim is awaiting trusted verification. `rejected` means an underage declaration in Phase 3. `verified` requires an approved verification process and remains separate from the temporary MVP adult gate. Active accounts with an adult declaration under the current policy may use adult-gated features when their respective feature switches are enabled. Legacy `ineligible` is reported as `rejected`.
 - A declared-underage or previously rejected account needs independent review before its decision can change. It retains eligibility status, report and block management access. Google sign-in and self-declaration establish no proof of age.
 
 ## Relationship states

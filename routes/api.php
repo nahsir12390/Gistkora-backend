@@ -4,9 +4,9 @@ use App\Http\Controllers\AccountController;
 use App\Http\Controllers\CommunityController;
 use App\Http\Controllers\CommunityRoomController;
 use App\Http\Controllers\DatingController;
-use App\Http\Controllers\DatingPhotoController;
 use App\Http\Controllers\DatingDiscoveryController;
 use App\Http\Controllers\DatingInteractionController;
+use App\Http\Controllers\DatingPhotoController;
 use App\Http\Controllers\FeedController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PrivateMessagingController;
@@ -38,7 +38,7 @@ Route::middleware(['auth:sanctum', 'throttle:account', RestrictMobileSession::cl
         Route::get('/appeals/{appeal}', 'show')->where('appeal', '[1-9][0-9]{0,17}')->name('show');
     });
 
-    Route::middleware([DatingDiscoveryEnabled::class, 'can:access-adult-features', 'throttle:dating-discovery'])->get('/dating/discover/{candidate}/photo', [DatingPhotoController::class, 'candidate'])->whereNumber('candidate');
+    Route::middleware([DatingDiscoveryEnabled::class, 'can:access-adult-features', 'throttle:dating-photo'])->get('/dating/discover/{candidate}/photo', [DatingPhotoController::class, 'candidate'])->whereNumber('candidate');
     Route::middleware('can:access-adult-features')->group(function () {
         Route::get('/me/dating/photo', [DatingPhotoController::class, 'own']);
         Route::post('/me/dating/photo', [DatingPhotoController::class, 'upload'])->middleware('throttle:feed-write');
@@ -48,8 +48,14 @@ Route::middleware(['auth:sanctum', 'throttle:account', RestrictMobileSession::cl
     Route::middleware([DatingDiscoveryEnabled::class, 'throttle:dating-discovery'])
         ->controller(DatingDiscoveryController::class)->group(function () {
             Route::get('/dating/discover', 'index');
+            Route::post('/dating/discover/{candidate}/report', 'report')->whereNumber('candidate')->middleware('throttle:user-report');
+            Route::put('/dating/discover/{candidate}/block', 'block')->whereNumber('candidate');
             Route::get('/dating/discover/{candidate}', 'show')->where('candidate', '[1-9][0-9]{0,18}');
         });
+
+    Route::get('/me/dating/{context}/{candidate}/photo', [DatingPhotoController::class, 'activity'])
+        ->whereIn('context', ['likes', 'matches'])->whereNumber('candidate')
+        ->middleware([DatingMatchingEnabled::class, 'can:access-adult-features', 'throttle:dating-photo']);
 
     Route::middleware([DatingMatchingEnabled::class, 'can:access-adult-features', 'throttle:dating-matching'])
         ->controller(DatingInteractionController::class)->group(function () {
@@ -58,8 +64,11 @@ Route::middleware(['auth:sanctum', 'throttle:account', RestrictMobileSession::cl
             Route::delete('/dating/interactions/{candidate}', 'withdraw')->where('candidate', '[1-9][0-9]{0,17}');
             Route::get('/me/dating/likes', 'likes');
             Route::get('/me/dating/matches', 'matches');
-            Route::delete('/me/dating/matches/{match}', 'unmatch')->where('match', '[1-9][0-9]{0,17}');
         });
+    Route::get('/me/dating/matches/manage', [DatingInteractionController::class, 'manage'])
+        ->middleware('throttle:dating-matching')->name('safety.manage-matches');
+    Route::delete('/me/dating/matches/{match}', [DatingInteractionController::class, 'unmatch'])
+        ->where('match', '[1-9][0-9]{0,17}')->middleware('throttle:dating-matching')->name('safety.unmatch');
 
     Route::middleware('can:use-safety')->group(function () {
         Route::get('/me/status', [AccountController::class, 'status']);

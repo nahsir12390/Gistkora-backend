@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use Firebase\JWT\JWT;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
@@ -69,6 +70,22 @@ class GoogleAuthenticationTest extends IsolatedDatabaseTestCase
         $this->assertDatabaseHas('users', ['email' => 'person@example.test', 'password' => null]);
         $this->assertDatabaseCount('user_profiles', 1);
         $this->assertNotSame($token, DB::table('personal_access_tokens')->value('token'));
+    }
+
+    public function test_unknown_cached_key_refreshes_google_keys_once(): void
+    {
+        $rsa = openssl_pkey_get_details(self::$signingKey)['rsa'];
+        Cache::put('identity.google.jwks', ['keys' => [[
+            'kty' => 'RSA',
+            'kid' => 'expired-key',
+            'alg' => 'RS256',
+            'n' => JWT::urlsafeB64Encode($rsa['n']),
+            'e' => JWT::urlsafeB64Encode($rsa['e']),
+        ]]], 300);
+
+        $this->signIn();
+        $this->signIn();
+        Http::assertSentCount(1);
     }
 
     public static function invalidClaims(): array

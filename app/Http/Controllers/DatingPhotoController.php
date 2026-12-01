@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Modules\Dating\DatingDiscovery;
+use App\Modules\Dating\DatingInteractionLists;
 use App\Modules\Dating\DatingProfile;
 use App\Modules\Dating\ManageDating;
 use App\Modules\Profiles\NormalizeProfilePhoto;
@@ -32,23 +33,27 @@ final class DatingPhotoController
 
     public function own(Request $request): Response
     {
-        return $this->image($request->user()->datingProfile?->id);
+        return $this->image(DB::table('dating_photos')
+            ->join('dating_profiles', 'dating_profiles.id', '=', 'dating_photos.dating_profile_id')
+            ->where('dating_profiles.user_id', $request->user()->id)->value('encoded_photo'));
     }
 
     public function candidate(Request $request, string $candidate, DatingDiscovery $discovery): Response
     {
-        $discovery->detail($request->user()->id, $candidate);
-
-        return $this->image((int) $candidate);
+        return $this->image($discovery->candidatePhoto($request->user()->id, $candidate));
     }
 
-    private function image(?int $id): Response
+    public function activity(Request $request, string $context, string $candidate, DatingInteractionLists $lists): Response
     {
-        abort_if($id === null, 404);
-        $encoded = DB::table('dating_photos')->where('dating_profile_id', $id)->value('encoded_photo');
-        abort_if($encoded === null, 404);
+        return $this->image($lists->photo($request->user()->id, $context === 'matches', $candidate));
+    }
 
-        return response(base64_decode($encoded, true), 200, [
+    private function image(?string $encoded): Response
+    {
+        $bytes = $encoded === null ? false : base64_decode($encoded, true);
+        abort_if($bytes === false || $bytes === '', 404);
+
+        return response($bytes, 200, [
             'Content-Type' => 'image/jpeg',
             'Cache-Control' => 'no-store',
             'X-Content-Type-Options' => 'nosniff',

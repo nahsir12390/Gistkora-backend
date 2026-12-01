@@ -37,6 +37,7 @@ final class WriteFeed
                     $existing = DB::table('posts')->where('author_id', $actor->id)->where('submission_id', $submission)->first();
                     if ($existing !== null) {
                         abort_unless($existing->submission_hash === $hash, 409);
+
                         return ['id' => $existing->id, 'created' => false];
                     }
                 }
@@ -75,11 +76,11 @@ final class WriteFeed
                 $remove = $input['remove_image_ids'] ?? [];
                 $target = (clone $media)->whereIn('id', $remove);
                 if ($selective && $target->count() !== count($remove)) {
-                    throw \Illuminate\Validation\ValidationException::withMessages(['remove_image_ids' => 'One or more images are no longer available on this gist.']);
+                    throw ValidationException::withMessages(['remove_image_ids' => 'One or more images are no longer available on this gist.']);
                 }
                 $remaining = $replace ? 0 : $media->count() - count($remove);
                 if ($remaining + count($stored) > config('feed.image_count')) {
-                    throw \Illuminate\Validation\ValidationException::withMessages(['images' => 'Too many images.']);
+                    throw ValidationException::withMessages(['images' => 'Too many images.']);
                 }
                 $this->requireContent($body, $remaining + count($stored) > 0);
                 DB::table('posts')->where('id', $post->id)->update([

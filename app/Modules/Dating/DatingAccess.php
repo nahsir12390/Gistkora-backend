@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Modules\Identity\EligibilityPolicy;
 use App\Modules\SocialGraph\UserBlock;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 final class DatingAccess
@@ -63,7 +64,8 @@ final class DatingAccess
         if ($owner->dating_birth_date === null) {
             return $query->whereRaw('1 = 0');
         }
-        $age = \Illuminate\Support\Carbon::parse($owner->dating_birth_date)->age;
+        $age = Carbon::parse($owner->dating_birth_date)->age;
+
         return $query->whereNotExists(function (Builder $q) use ($age, $owner) {
             $q->selectRaw('1')->from('dating_preferences as reciprocal')
                 ->whereColumn('reciprocal.dating_profile_id', 'dating_profiles.id')

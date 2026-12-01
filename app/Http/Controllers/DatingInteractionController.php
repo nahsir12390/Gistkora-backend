@@ -50,6 +50,18 @@ final class DatingInteractionController
         return $this->page($request, true);
     }
 
+    public function manage(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:30'],
+            'cursor' => ['sometimes', 'required', 'string', 'max:1024'],
+        ]);
+
+        return ApiResponse::success($this->lists->manage(
+            $request->user()->id, (int) ($input['per_page'] ?? 15), $input['cursor'] ?? null,
+        ))->header('Cache-Control', 'no-store');
+    }
+
     private function candidate(Request $request): int
     {
         return (int) $request->validate(['candidate_id' => ['required', 'integer', 'min:1']])['candidate_id'];

@@ -3,6 +3,7 @@
 namespace App\Modules\Dating;
 
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 final class DatingDiscovery
@@ -40,11 +41,32 @@ final class DatingDiscovery
         return $this->serialize($row);
     }
 
+    public function candidatePhoto(int $viewer, string $candidate): string
+    {
+        $encoded = $this->candidates($viewer)->where('dating_profiles.id', $candidate)
+            ->join('dating_photos', 'dating_photos.dating_profile_id', '=', 'dating_profiles.id')
+            ->addSelect('dating_photos.encoded_photo')->first()?->encoded_photo;
+        abort_if($encoded === null, 404);
+
+        return $encoded;
+    }
+
+    public function safetyTarget(int $viewer, string $candidate): int
+    {
+        $target = $this->candidates($viewer)->where('dating_profiles.id', $candidate)
+            ->addSelect('dating_profiles.user_id as safety_user_id')->first()?->safety_user_id;
+        abort_if($target === null, 404);
+
+        return (int) $target;
+    }
+
     private function candidates(int $viewer): Builder
     {
         $query = $this->compatibleCandidates($viewer)
             ->join('dating_intentions as intention', 'intention.id', '=', 'dating_profiles.dating_intention_id')
             ->select('dating_profiles.id', 'intention.slug', 'intention.name', 'users.dating_birth_date', 'users.dating_location', 'dating_profiles.dating_display_name', 'dating_profiles.share_biography', 'dating_profiles.biography');
+
+        $query->selectRaw('EXISTS (SELECT 1 FROM dating_photos WHERE dating_profile_id = dating_profiles.id) AS has_photo');
 
         return $this->ranking->apply($query
             ->whereNotExists(fn (Builder $interaction) => $interaction->selectRaw('1')->from('dating_interactions')
@@ -70,9 +92,10 @@ final class DatingDiscovery
     {
         return [
             'id' => $row->id,
+            'photo_path' => $row->has_photo ? '/api/v1/dating/discover/'.$row->id.'/photo' : null,
             'display_name' => $row->dating_display_name,
             'biography' => $row->share_biography ? $row->biography : null,
-            'age' => \Illuminate\Support\Carbon::parse($row->dating_birth_date)->age,
+            'age' => Carbon::parse($row->dating_birth_date)->age,
             'state' => trim(last(explode(',', $row->dating_location))),
             'intention' => ['slug' => $row->slug, 'name' => $row->name],
         ];

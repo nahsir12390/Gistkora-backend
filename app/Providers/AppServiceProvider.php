@@ -62,6 +62,10 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(30)->by('account:'.$request->user()->id),
             Limit::perMinute(90)->by('ip:'.$request->ip()),
         ]);
+        RateLimiter::for('dating-photo', fn (Request $request): array => [
+            Limit::perMinute(90)->by('account:'.$request->user()->id),
+            Limit::perMinute(240)->by('ip:'.$request->ip()),
+        ]);
         RateLimiter::for('dating-matching', fn (Request $request): array => [
             Limit::perMinute(20)->by('account:'.$request->user()->id),
             Limit::perMinute(60)->by('ip:'.$request->ip()),

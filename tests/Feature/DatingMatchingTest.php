@@ -25,7 +25,19 @@ class DatingMatchingTest extends IsolatedDatabaseTestCase
         $headers = $this->headers($actor);
         $this->postJson(self::ACTION.'/like', ['candidate_id' => $target->id], $headers)->assertNotFound();
         $this->getJson(self::OWNER.'/matches', $headers)->assertNotFound();
+        $this->getJson(self::OWNER.'/status', $headers)
+            ->assertJsonPath('data.discovery_available', false)
+            ->assertJsonPath('data.matching_available', false);
         config(['dating.matching_enabled' => true]);
+        $this->getJson(self::OWNER.'/status', $headers)
+            ->assertJsonPath('data.discovery_available', false)
+            ->assertJsonPath('data.matching_available', true);
+        config(['dating.matching_enabled' => false, 'dating.discovery_enabled' => true]);
+        $this->getJson(self::OWNER.'/status', $headers)
+            ->assertJsonPath('data.discovery_available', true)
+            ->assertJsonPath('data.matching_available', false);
+        $this->postJson(self::ACTION.'/like', ['candidate_id' => $target->id], $headers)->assertNotFound();
+        config(['dating.matching_enabled' => true, 'dating.discovery_enabled' => false]);
         $this->getJson('/api/v1/dating/discover', $headers)->assertNotFound();
         $this->postJson(self::ACTION.'/like', ['candidate_id' => $target->id], $headers)->assertOk();
     }
@@ -72,6 +84,64 @@ class DatingMatchingTest extends IsolatedDatabaseTestCase
         $this->assertDatabaseCount('dating_interactions', 2);
         $this->getJson('/api/v1/dating/discover/'.$actor->id, $targetHeaders)->assertNotFound();
         $this->postJson(self::ACTION.'/like', ['candidate_id' => $actor->id], $targetHeaders)->assertNotFound();
+    }
+
+    public function test_activity_photos_require_the_current_like_or_match_and_visibility(): void
+    {
+        config(['dating.matching_enabled' => true, 'dating.discovery_enabled' => false]);
+        $first = $this->profile();
+        $second = $this->profile();
+        $outsider = $this->profile();
+        DB::table('dating_photos')->insert(['dating_profile_id' => $second->id, 'encoded_photo' => base64_encode('private dating photo')]);
+        $likes = self::OWNER.'/likes/'.$second->id.'/photo';
+        $matches = self::OWNER.'/matches/'.$second->id.'/photo';
+        $this->getJson($likes, $this->headers($first))->assertNotFound();
+        $this->postJson(self::ACTION.'/like', ['candidate_id' => $second->id], $this->headers($first))->assertOk();
+        $this->getJson(self::OWNER.'/likes', $this->headers($first))->assertJsonPath('data.items.0.photo_path', $likes);
+        $this->get($likes, $this->headers($first))->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->getJson($likes, $this->headers($outsider))->assertNotFound();
+        $this->getJson($matches, $this->headers($first))->assertNotFound();
+
+        $match = $this->postJson(self::ACTION.'/like', ['candidate_id' => $first->id], $this->headers($second))
+            ->assertOk()->json('data.match_id');
+        $this->getJson($likes, $this->headers($first))->assertNotFound();
+        $this->getJson(self::OWNER.'/matches', $this->headers($first))->assertJsonPath('data.items.0.photo_path', $matches);
+        $this->get($matches, $this->headers($first))->assertOk();
+        $second->update(['participation' => 'paused']);
+        $this->getJson($matches, $this->headers($first))->assertNotFound();
+        $second->update(['participation' => 'active']);
+        $this->deleteJson(self::OWNER.'/matches/'.$match, [], $this->headers($first))->assertNoContent();
+        $this->getJson($matches, $this->headers($first))->assertNotFound();
+    }
+
+    public function test_private_matches_can_connect_and_unmatch_after_eligibility_changes(): void
+    {
+        config(['dating.matching_enabled' => true]);
+        $first = $this->profile();
+        $second = $this->profile();
+        foreach ([$first, $second] as $member) {
+            $member->user->profile()->create(['display_name' => 'Private profile', 'visibility' => 'private', 'allow_connection_requests' => true]);
+        }
+
+        $this->postJson(self::ACTION.'/like', ['candidate_id' => $second->id], $this->headers($first))->assertOk();
+        $match = $this->postJson(self::ACTION.'/like', ['candidate_id' => $first->id], $this->headers($second))
+            ->assertOk()->json('data.match_id');
+        $this->putJson('/api/v1/users/'.$second->user_id.'/connection', [], $this->headers($first))
+            ->assertJsonPath('data.connection', 'outgoing_pending');
+        $this->postJson('/api/v1/users/'.$first->user_id.'/connection/accept', [], $this->headers($second))
+            ->assertNoContent();
+
+        $first->user->forceFill(['adult_eligibility_status' => 'pending'])->save();
+        config(['dating.matching_enabled' => false]);
+        $this->getJson(self::OWNER.'/matches/manage', $this->headers($first))->assertOk()
+            ->assertJsonPath('data.items.0.id', $match)
+            ->assertJsonMissingPath('data.items.0.peer_user_id')
+            ->assertJsonMissingPath('data.items.0.photo_path');
+        $this->getJson(self::OWNER.'/matches/manage', $this->headers($this->profile()))
+            ->assertOk()->assertJsonCount(0, 'data.items');
+        $this->deleteJson(self::OWNER.'/matches/'.$match, [], $this->headers($first))->assertNoContent();
+        $this->assertDatabaseHas('dating_matches', ['id' => $match, 'status' => 'terminated']);
+        $this->assertDatabaseHas('connections', ['status' => 'accepted', 'requester_id' => $first->user_id]);
     }
 
     public function test_pass_expires_without_retry_extension_and_withdraw_preserves_history(): void

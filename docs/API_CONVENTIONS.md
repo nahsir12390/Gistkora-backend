@@ -109,6 +109,12 @@ The eligibility and blocked-peer filters apply to followers, following and conne
 
 ## Dating drafts and consent
 
+The dating status response exposes independent `discovery_available` and `matching_available` capabilities. Each combines its feature switch with account and profile readiness. Authenticated match participants can end their existing match with `DELETE /api/v1/me/dating/matches/{match}` even when their eligibility or feature availability changes. The endpoint returns `204` for repeat deletion and preserves any accepted social connection. `GET /api/v1/me/dating/matches/manage` provides a cursor-paginated list of owned active match IDs and match dates for this purpose. It omits peer information and remains available when matching is disabled.
+
+`GET /api/v1/me/dating/profile` exposes a nullable `photo_path`. Use `POST /api/v1/me/dating/photo` with a multipart `photo` file to add or replace it, and `DELETE` on the same path to remove it. Mutations return `204`. Images are normalized to JPEG and require an authenticated request. Candidate cards expose a nullable protected photo path within discovery. Discovery paths require current discovery visibility. Likes and matches include separate authenticated photo paths at /api/v1/me/dating/{likes|matches}/{candidate}/photo. The read requires a viewer-owned active outgoing like or mutual match, respectively, as well as current dating visibility and eligibility. Image requests have a dedicated throttle.
+
+For a currently visible candidate, `POST /api/v1/dating/discover/{candidate}/report` accepts a safety `reason`, and `PUT /api/v1/dating/discover/{candidate}/block` blocks the corresponding account. Both resolve the dating profile ID server-side. Responses contain no social account ID.
+
 All routes below are under `/api/v1/me/dating`, require an active account and use the existing account rate limit. Reads and edits are scoped to the bearer account. Responses use the usual JSON envelope, with `204` for deletion.
 
 | Method and path | Behavior |

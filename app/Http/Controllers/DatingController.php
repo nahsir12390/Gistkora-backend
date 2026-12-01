@@ -14,6 +14,8 @@ use App\Modules\Profiles\Interest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 final class DatingController
@@ -141,6 +143,7 @@ final class DatingController
             'profile_complete' => $this->missingFields($profile, $user) === [],
             'missing_required_fields' => $this->missingFields($profile, $user),
             'eligible_for_future_discovery' => $this->access->ready($user, $profile),
+            'matching_available' => config('dating.matching_enabled') && $this->access->ready($user, $profile),
             'discovery_available' => config('dating.discovery_enabled') && $this->access->ready($user, $profile),
         ])->header('Cache-Control', 'no-store');
     }
@@ -148,9 +151,11 @@ final class DatingController
     private function profileResponse(DatingProfile $profile, User $owner): JsonResponse
     {
         return ApiResponse::success([
+            'photo_path' => $profile->exists && DB::table('dating_photos')
+                ->where('dating_profile_id', $profile->id)->exists() ? '/api/v1/me/dating/photo' : null,
             'birth_date' => $owner->dating_birth_date,
             'location' => $owner->dating_location,
-            'age' => $owner->dating_birth_date ? \Illuminate\Support\Carbon::parse($owner->dating_birth_date)->age : null,
+            'age' => $owner->dating_birth_date ? Carbon::parse($owner->dating_birth_date)->age : null,
             'dating_display_name' => $profile->dating_display_name,
             'share_biography' => (bool) $profile->share_biography,
             'biography' => $profile->biography,
