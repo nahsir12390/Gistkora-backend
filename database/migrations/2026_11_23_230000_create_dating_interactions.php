@@ -17,7 +17,12 @@ return new class extends Migration
             $table->timestamp('suppressed_until')->nullable();
             $table->timestamp('ended_at')->nullable();
             $table->string('end_reason', 24)->nullable();
-            $table->unsignedTinyInteger('active_slot')->nullable()->virtualAs('IF(ended_at IS NULL, 1, NULL)');
+            $slot = $table->unsignedTinyInteger('active_slot')->nullable();
+            if (DB::connection()->getDriverName() === 'pgsql') {
+                $slot->storedAs('CASE WHEN ended_at IS NULL THEN 1 ELSE NULL END');
+            } else {
+                $slot->virtualAs('CASE WHEN ended_at IS NULL THEN 1 ELSE NULL END');
+            }
             $table->timestamps();
             $table->unique(['actor_id', 'target_id', 'active_slot'], 'dating_interactions_active_edge');
             $table->index(['actor_id', 'active_slot', 'type', 'target_id'], 'dating_interactions_owner_list');

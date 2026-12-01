@@ -72,7 +72,7 @@
 
 ## Phase 9A
 
-- Derive chat access from a live accepted social connection and pair eligibility. Retain hidden history after revocation and restore access if a new connection is accepted. Confirm history restoration and retention before rollout.
+- Derive chat access from a live accepted social connection and pair eligibility. Retain hidden history after revocation and restore access if a new connection is accepted. History restoration after a newly accepted connection was approved on December 1, 2026. Retention remains a separate rollout decision.
 - Send content-free account hints and fetch authorized messages through REST. Defer typing until ephemeral per-pair authorization can be enforced. Approve TLS and queue operations, local cache behavior and restricted report review before enabling messaging.
 
 ## Proposed independent age-verification policy for approval

@@ -17,6 +17,28 @@ return new class extends Migration
         Schema::table('adult_eligibility_events', fn (Blueprint $table) => $table->string('policy_version', 32)->nullable());
 
         // Historical events establish the answer and timestamp, but no accepted policy version.
+        if (DB::connection()->getDriverName() === 'pgsql') {
+            DB::statement("
+                UPDATE users
+                SET age_declaration = CASE WHEN declaration.reason = 'self_declared_underage' THEN 'underage' ELSE 'self_declared_adult' END,
+                    age_declared_at = declaration.created_at,
+                    adult_eligibility_status = CASE WHEN declaration.reason = 'self_declared_underage' THEN 'rejected' ELSE users.adult_eligibility_status END
+                FROM (
+                    SELECT user_id, COALESCE(
+                        MAX(CASE WHEN reason = 'self_declared_underage' THEN id END),
+                        MAX(CASE WHEN reason = 'self_declared_adult' THEN id END)
+                    ) AS declaration_id
+                    FROM adult_eligibility_events
+                    WHERE policy_version IS NULL AND reason IN ('self_declared_adult', 'self_declared_underage')
+                    GROUP BY user_id
+                ) AS history
+                JOIN adult_eligibility_events AS declaration ON declaration.id = history.declaration_id
+                WHERE history.user_id = users.id
+            ");
+
+            return;
+        }
+
         DB::statement("
             UPDATE users
             JOIN (

@@ -19,14 +19,17 @@ final class ModerationDashboard extends AdminPage
     {
         $days = in_array($this->period, ['0', '7', '30', '90'], true) ? (int) $this->period : 30;
         $cases = DB::table('moderation_cases')->when($days, fn ($query) => $query->where('created_at', '>=', now()->subDays($days)));
+        $resolutionMinutes = DB::connection()->getDriverName() === 'pgsql'
+            ? 'TRUNC(EXTRACT(EPOCH FROM (resolved_at - created_at)) / 60)'
+            : 'TIMESTAMPDIFF(MINUTE, created_at, resolved_at)';
         $stats = (array) (clone $cases)->selectRaw("
-            COALESCE(SUM(status NOT IN ('resolved', 'dismissed')), 0) AS open_cases,
-            COALESCE(SUM(assigned_id IS NULL AND status NOT IN ('resolved','dismissed')), 0) AS unassigned,
-            COALESCE(SUM(status = 'under_review'), 0) AS reviewing,
-            COALESCE(SUM(priority = 'critical' AND status NOT IN ('resolved','dismissed')), 0) AS critical,
-            COALESCE(SUM(status = 'escalated'), 0) AS escalated,
-            COALESCE(SUM(status = 'resolved'), 0) AS resolved,
-            ROUND(AVG(CASE WHEN status = 'resolved' THEN TIMESTAMPDIFF(MINUTE, created_at, resolved_at) END)) AS resolution_minutes
+            COUNT(CASE WHEN status NOT IN ('resolved', 'dismissed') THEN 1 END) AS open_cases,
+            COUNT(CASE WHEN assigned_id IS NULL AND status NOT IN ('resolved','dismissed') THEN 1 END) AS unassigned,
+            COUNT(CASE WHEN status = 'under_review' THEN 1 END) AS reviewing,
+            COUNT(CASE WHEN priority = 'critical' AND status NOT IN ('resolved','dismissed') THEN 1 END) AS critical,
+            COUNT(CASE WHEN status = 'escalated' THEN 1 END) AS escalated,
+            COUNT(CASE WHEN status = 'resolved' THEN 1 END) AS resolved,
+            ROUND(AVG(CASE WHEN status = 'resolved' THEN $resolutionMinutes END)) AS resolution_minutes
         ")->first();
 
         return ['period' => true, 'allTime' => true, 'description' => 'Date range applies to cases by submission date. Account and appeal counts are current.',

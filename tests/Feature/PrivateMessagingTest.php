@@ -30,9 +30,14 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
         DB::table('dating_matches')->insert([...$pair, 'matched_at' => now()]);
         $this->postJson(self::ROOT, $input, $headers)->assertNotFound();
         $this->postJson(self::ROOT, ['peer_id' => $a->id], $headers)->assertUnprocessable();
+        $profile = $b->profile()->create(['display_name' => 'Dating test peer', 'visibility' => 'private']);
         $this->connect($a, $b);
         $id = $this->postJson(self::ROOT, $input, $headers)->assertCreated()
-            ->assertJsonPath('data.peer_id', $b->id)->json('data.id');
+            ->assertJsonPath('data.peer_id', $b->id)->assertJsonPath('data.peer_display_name', null)->json('data.id');
+        $profile->update(['visibility' => 'public']);
+        $this->getJson(self::ROOT.'/'.$id, $headers)->assertOk()
+            ->assertJsonPath('data.peer_display_name', 'Dating test peer')
+            ->assertJsonPath('data.text_max', config('messaging.text_max'));
         $this->postJson(self::ROOT, ['peer_id' => $a->id], $this->headers($b))->assertOk()->assertJsonPath('data.id', $id);
         $this->assertDatabaseCount('private_conversations', 1);
         $this->assertDatabaseCount('private_conversation_participants', 2);
@@ -123,6 +128,14 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
         $this->deleteJson('/api/v1/users/'.$b->id.'/block', [], $headers)->assertNoContent();
         $this->postJson($base.'/messages', $this->payload(), $headers)->assertNotFound();
         $this->assertDatabaseCount('private_messages', 1);
+        $b->profile()->create(['allow_connection_requests' => true]);
+        $this->putJson('/api/v1/users/'.$b->id.'/connection', [], $headers)->assertSuccessful();
+        $this->getJson($base.'/messages', $headers)->assertNotFound();
+        $this->postJson('/api/v1/users/'.$a->id.'/connection/accept', [], $this->headers($b))->assertNoContent();
+        foreach ([$a, $b] as $participant) {
+            $this->getJson($base.'/messages', $this->headers($participant))
+                ->assertOk()->assertJsonPath('data.items.0.id', $message);
+        }
     }
 
     public function test_inbox_cursor_and_channel_scope_enforce_privacy_and_eligibility(): void

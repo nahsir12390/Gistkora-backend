@@ -104,7 +104,9 @@ final class ReadConversations
 
         return $this->access->visible($viewer)
             ->join('private_conversation_participants as theirs', fn ($join) => $join->on('theirs.conversation_id', '=', 'conversations.id')->on('theirs.user_id', '=', 'peer.id'))
-            ->select('conversations.id', 'conversations.last_message_id', 'conversations.updated_at', 'peer.id as peer_id',
+            ->leftJoin('user_profiles as public_profile', fn ($join) => $join
+                ->on('public_profile.user_id', '=', 'peer.id')->where('public_profile.visibility', 'public'))
+            ->select('public_profile.display_name as peer_display_name', 'conversations.id', 'conversations.last_message_id', 'conversations.updated_at', 'peer.id as peer_id',
                 'own.last_delivered_id', 'own.last_read_id', 'own.archived', 'own.muted',
                 'theirs.last_delivered_id as peer_delivered_id', 'theirs.last_read_id as peer_read_id')
             ->selectSub($unread->selectRaw('COUNT(*)'), 'unread_count');
@@ -114,6 +116,7 @@ final class ReadConversations
     {
         return [
             'id' => $row->id, 'peer_id' => $row->peer_id, 'last_message_id' => $row->last_message_id ?: null,
+            'peer_display_name' => $row->peer_display_name, 'text_max' => config('messaging.text_max'),
             'updated_at' => $row->updated_at, 'unread_count' => $row->unread_count,
             'archived' => (bool) $row->archived, 'muted' => (bool) $row->muted,
             'receipts' => [

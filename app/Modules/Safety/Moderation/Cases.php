@@ -194,7 +194,9 @@ final class Cases
                     && $old->reason === $input['reason'] && ($old->internal_note === null ? null : Crypt::decryptString($old->internal_note)) === ($input['internal_note'] ?? null), 409);
                 if ($action === 'suspend') {
                     $hours = DB::table('account_restrictions')->where('decision_id', $old->id)
-                        ->selectRaw('TIMESTAMPDIFF(HOUR, created_at, expires_at) AS duration')->firstOrFail()->duration;
+                        ->selectRaw(DB::connection()->getDriverName() === 'pgsql'
+                            ? 'TRUNC(EXTRACT(EPOCH FROM (expires_at - created_at)) / 3600) AS duration'
+                            : 'TIMESTAMPDIFF(HOUR, created_at, expires_at) AS duration')->firstOrFail()->duration;
                     abort_unless($hours === (isset($input['hours']) ? (int) $input['hours'] : null), 409);
                 }
 

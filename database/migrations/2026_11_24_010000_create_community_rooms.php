@@ -44,10 +44,11 @@ return new class extends Migration
         });
 
         $now = now();
+        $timestamp = DB::connection()->getDriverName() === 'pgsql' ? 'CAST(? AS timestamp)' : '?';
         DB::table('community_rooms')->insertUsing(
             ['community_id', 'slug', 'name', 'created_at', 'updated_at'],
             DB::table('communities')->where('status', 'active')->select('id')
-                ->selectRaw('? as slug, ? as name, ? as created_at, ? as updated_at', ['general', 'General', $now, $now]),
+                ->selectRaw("? as slug, ? as name, {$timestamp} as created_at, {$timestamp} as updated_at", ['general', 'General', $now, $now]),
         );
     }
 

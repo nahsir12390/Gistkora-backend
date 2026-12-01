@@ -75,7 +75,7 @@ class ModerationQueue extends AdminPage
             ->when($this->assigned === 'unassigned', fn ($q) => $q->whereNull('item.assigned_id'))
             ->when(isset($moderators[$this->assigned]), fn ($q) => $q->where('item.assigned_id', (int) substr($this->assigned, 9)))
             ->when(in_array($this->period, ['7', '30', '90'], true), fn ($q) => $q->where('item.created_at', '>=', now()->subDays((int) $this->period)))
-            ->orderByRaw("FIELD(item.priority, 'critical', 'high', 'normal', 'low')")->orderByDesc('item.id')
+            ->orderByRaw("CASE item.priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 WHEN 'low' THEN 4 ELSE 0 END")->orderByDesc('item.id')
             ->paginate(25, ['item.id', 'item.type', 'item.category', 'item.priority', 'item.status', 'assignee.name', 'item.created_at']);
 
         return ['search' => 'Search by case ID', 'period' => true, 'allTime' => true, 'status' => $this->labels($statuses),

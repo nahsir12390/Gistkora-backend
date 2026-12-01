@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -12,7 +13,7 @@ return new class extends Migration
             $table->id();
             $table->foreignId('user_id')->constrained()->cascadeOnDelete();
             $table->string('provider', 32);
-            $table->string('subject', 255)->collation('utf8mb4_bin');
+            $table->string('subject', 255)->collation(DB::connection()->getDriverName() === 'pgsql' ? 'C' : 'utf8mb4_bin');
             $table->unique(['provider', 'subject']);
             $table->unique(['user_id', 'provider']);
             $table->timestamps();

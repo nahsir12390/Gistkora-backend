@@ -42,7 +42,9 @@ final class DatingAccess
             ->whereNotNull('users.dating_location')
             ->where('users.dating_location', '<>', '')
             ->whereNotNull('dating_profiles.dating_intention_id')
-            ->whereRaw("dating_profiles.biography REGEXP '[^[:space:]]'");
+            ->whereRaw(DB::connection()->getDriverName() === 'pgsql'
+                ? "dating_profiles.biography ~ '[^[:space:]]'"
+                : "dating_profiles.biography REGEXP '[^[:space:]]'");
     }
 
     public function eligibleCandidates(int $viewer): Builder
@@ -59,7 +61,10 @@ final class DatingAccess
                 ->where('users.dating_birth_date', '>', now()->subYears($preferences->max_age + 1)->toDateString());
         }
         if (filled($preferences?->location_preference)) {
-            $query->whereRaw("LOWER(TRIM(SUBSTRING_INDEX(users.dating_location, ',', -1))) = ?", [mb_strtolower(trim($preferences->location_preference))]);
+            $state = DB::connection()->getDriverName() === 'pgsql'
+                ? "REGEXP_REPLACE(users.dating_location, '^.*,', '')"
+                : "SUBSTRING_INDEX(users.dating_location, ',', -1)";
+            $query->whereRaw("LOWER(TRIM($state)) = ?", [mb_strtolower(trim($preferences->location_preference))]);
         }
         if ($owner->dating_birth_date === null) {
             return $query->whereRaw('1 = 0');

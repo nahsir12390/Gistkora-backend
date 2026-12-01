@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -13,7 +14,12 @@ return new class extends Migration
             $table->foreignId('reporter_id')->constrained('users')->cascadeOnDelete();
             $table->foreignId('post_id')->constrained()->cascadeOnDelete();
             $table->unsignedBigInteger('comment_id')->nullable();
-            $table->unsignedBigInteger('target_slot')->virtualAs('IFNULL(comment_id, 0)');
+            $slot = $table->unsignedBigInteger('target_slot');
+            if (DB::connection()->getDriverName() === 'pgsql') {
+                $slot->storedAs('COALESCE(comment_id, 0)');
+            } else {
+                $slot->virtualAs('COALESCE(comment_id, 0)');
+            }
             $table->string('reason', 32);
             $table->enum('status', ['open', 'in_review', 'resolved', 'dismissed'])->default('open');
             $table->timestamps();
