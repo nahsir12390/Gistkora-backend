@@ -36,7 +36,14 @@ final class AccountController
 
     public function status(Request $request): JsonResponse
     {
-        return ApiResponse::success($this->states($request->user()))->header('Cache-Control', 'no-store');
+        $user = $request->user();
+
+        return ApiResponse::success([
+            ...$this->states($user),
+            ...(config('messaging.realtime') && config('messaging.enabled') && $user->canAccessAdultFeatures()
+                ? ['messaging_channel' => 'private-messaging.users.'.$user->id]
+                : []),
+        ])->header('Cache-Control', 'no-store');
     }
 
     public function onboarding(Request $request): JsonResponse

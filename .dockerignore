@@ -22,6 +22,7 @@
 !deploy/
 !deploy/render/
 !deploy/render/apache.conf
+!deploy/render/start.sh
 !artisan
 !composer.json
 !composer.lock

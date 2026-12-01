@@ -153,6 +153,10 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
         $cursor = $this->getJson($page, $headers)->assertJsonPath('data.items.0.id', $second)->json('data.next_cursor');
         $this->getJson($page.'&cursor='.rawurlencode($cursor), $headers)->assertJsonPath('data.items.0.id', $first);
         $channel = 'private-messaging.users.'.$a->id;
+        $this->getJson('/api/v1/me/status', $headers)->assertOk()->assertJsonMissingPath('data.messaging_channel');
+        config(['messaging.realtime' => true]);
+        $this->getJson('/api/v1/me/status', $headers)->assertOk()->assertJsonPath('data.messaging_channel', $channel);
+        config(['messaging.realtime' => false]);
         $auth = '/api/v1/messaging/broadcasting/auth';
         $sign = ['socket_id' => '123.456', 'channel_name' => $channel];
         $hash = hash_hmac('sha256', '123.456:'.$channel, 'test-secret');

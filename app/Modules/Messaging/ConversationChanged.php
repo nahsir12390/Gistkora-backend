@@ -24,6 +24,11 @@ final readonly class ConversationChanged implements ShouldBroadcast, ShouldDispa
         return 'messaging.changed';
     }
 
+    public function shouldBroadcastNow(): bool
+    {
+        return config('messaging.realtime');
+    }
+
     public function broadcastQueue(): string
     {
         return 'private-messaging';
