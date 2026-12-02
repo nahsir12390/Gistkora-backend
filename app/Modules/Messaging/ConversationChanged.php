@@ -21,7 +21,7 @@ final readonly class ConversationChanged implements ShouldBroadcast, ShouldDispa
 
     public function broadcastAs(): string
     {
-        return 'messaging.changed';
+        return $this->reason === 'notification_created' ? 'notifications.changed' : 'messaging.changed';
     }
 
     public function shouldBroadcastNow(): bool

@@ -28,7 +28,7 @@ Open choices are recorded in [Decisions](DECISIONS.md).
 - A block takes precedence in both directions for interactions and profile reads. Blocking removes both follows, any pending request and any accepted connection. Unblocking removes only the caller's block and restores no relationship.
 - Adult eligibility and active account status are required to create or accept social edges. Active accounts can remove their own edges and use blocking even with pending eligibility. Public profile privacy continues to apply independently of relationship state.
 
-Private profiles can receive connection requests when their incoming setting permits it. The recipient must explicitly accept. Follow permission applies to public profiles only in this phase. Following and accepted connections confer no access to private profile data. General discoverability and future messaging authorization are separate from incoming relationship settings.
+Private profiles can receive connection requests when their incoming setting permits it. The recipient must explicitly accept. Follow permission applies to public profiles only in this phase. An authorized chat participant can see the other participant's display name in the inbox and conversation header. Private profiles and their other fields remain subject to profile visibility rules. General discoverability and future messaging authorization are separate from incoming relationship settings.
 
 **Gist first. Sparks follow.** Dating remains a core MVP pillar. Participants explicitly opt in, choose dating visibility independently, and may pause, opt out or delete their dating data. Active, unverified accounts can prepare owner-only drafts. A declaration of age grants neither dating participation nor discovery readiness.
 

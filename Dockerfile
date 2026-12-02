@@ -11,10 +11,11 @@ ENV PORT=10000
 WORKDIR /var/www/html
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libfreetype6-dev libicu-dev libjpeg62-turbo-dev libonig-dev libpng-dev libpq-dev libwebp-dev libzip-dev unzip \
+    && apt-get install -y --no-install-recommends ffmpeg libfreetype6-dev libicu-dev libjpeg62-turbo-dev libonig-dev libpng-dev libpq-dev libwebp-dev libzip-dev unzip \
     && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
     && docker-php-ext-install -j"$(nproc)" gd intl mbstring opcache pcntl pdo_mysql pdo_pgsql zip \
     && php -r 'exit(extension_loaded("pcntl") && defined("SIGINT") && defined("SIGTERM") ? 0 : 1);' \
+    && ffmpeg -version >/dev/null && ffprobe -version >/dev/null \
     && a2enmod rewrite proxy proxy_http \
     && rm -rf /var/lib/apt/lists/*
 

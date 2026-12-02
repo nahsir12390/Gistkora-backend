@@ -33,6 +33,9 @@ final class CommunicationsTest extends IsolatedDatabaseTestCase
     {
         $this->mock(AudioValidator::class)->shouldReceive('normalize')->once()->andReturn(['contents' => 'canonical audio', 'duration_ms' => 900]);
         [$sender, $peer, $conversation] = $this->conversation();
+        $this->getJson($conversation, $this->headers($sender))->assertOk()
+            ->assertJsonPath('data.voice.max_seconds', config('communications.voice_max_seconds'))
+            ->assertJsonPath('data.voice.max_bytes', config('communications.voice_max_kib') * 1024);
         $uuid = (string) Str::uuid();
         $upload = fn (string $contents) => ['client_message_id' => $uuid, 'audio' => UploadedFile::fake()->createWithContent('misleading.txt', $contents)];
         $url = $conversation.'/messages/voice';
@@ -55,6 +58,7 @@ final class CommunicationsTest extends IsolatedDatabaseTestCase
         DB::table('connections')->insert(['lower_user_id' => $sender->id, 'higher_user_id' => $peer->id, 'requester_id' => $sender->id, 'status' => 'accepted']);
         config(['communications.voice_enabled' => false]);
         $this->getJson($audio, $this->headers($peer))->assertNotFound();
+        $this->getJson($conversation, $this->headers($peer))->assertOk()->assertJsonPath('data.voice', null);
         $this->getJson($conversation.'/messages', $this->headers($peer))->assertJsonCount(0, 'data.items');
         config(['communications.voice_enabled' => true]);
         $this->deleteJson($conversation.'/messages/'.$id, [], $this->headers($sender))->assertNoContent();
@@ -84,6 +88,19 @@ final class CommunicationsTest extends IsolatedDatabaseTestCase
         $this->assertDatabaseCount('private_messages', 0);
         $this->assertDatabaseCount('private_message_audio', 0);
         $this->assertSame([], Storage::disk('voice_notes')->allFiles());
+    }
+
+    public function test_notification_capability_requires_the_flag_and_adult_access(): void
+    {
+        $adult = $this->adult();
+        $pending = User::factory()->create(['adult_eligibility_status' => 'pending']);
+        $this->getJson('/api/v1/me/eligibility', $this->headers($adult))->assertOk()
+            ->assertJsonPath('data.capabilities.in_app_notifications', true);
+        $this->getJson('/api/v1/me/eligibility', $this->headers($pending))->assertOk()
+            ->assertJsonPath('data.capabilities.in_app_notifications', false);
+        config(['communications.notifications_enabled' => false]);
+        $this->getJson('/api/v1/me/eligibility', $this->headers($adult))->assertOk()
+            ->assertJsonPath('data.capabilities.in_app_notifications', false);
     }
 
     public function test_inbox_ownership_pagination_muting_and_live_authorization(): void

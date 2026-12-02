@@ -47,7 +47,13 @@ final class ReadConversations
         $row = $this->summaries($viewer)->where('conversations.id', $id)->first();
         abort_if($row === null, 404);
 
-        return $this->summary($row);
+        return [
+            ...$this->summary($row),
+            'voice' => config('communications.voice_enabled') ? [
+                'max_seconds' => config('communications.voice_max_seconds'),
+                'max_bytes' => config('communications.voice_max_kib') * 1024,
+            ] : null,
+        ];
     }
 
     public function history(int $viewer, int $id, int $size, ?string $cursor, ?int $after): array
@@ -104,9 +110,8 @@ final class ReadConversations
 
         return $this->access->visible($viewer)
             ->join('private_conversation_participants as theirs', fn ($join) => $join->on('theirs.conversation_id', '=', 'conversations.id')->on('theirs.user_id', '=', 'peer.id'))
-            ->leftJoin('user_profiles as public_profile', fn ($join) => $join
-                ->on('public_profile.user_id', '=', 'peer.id')->where('public_profile.visibility', 'public'))
-            ->select('public_profile.display_name as peer_display_name', 'conversations.id', 'conversations.last_message_id', 'conversations.updated_at', 'peer.id as peer_id',
+            ->leftJoin('user_profiles as peer_profile', 'peer_profile.user_id', '=', 'peer.id')
+            ->select('peer_profile.display_name as peer_display_name', 'conversations.id', 'conversations.last_message_id', 'conversations.updated_at', 'peer.id as peer_id',
                 'own.last_delivered_id', 'own.last_read_id', 'own.archived', 'own.muted',
                 'theirs.last_delivered_id as peer_delivered_id', 'theirs.last_read_id as peer_read_id')
             ->selectSub($unread->selectRaw('COUNT(*)'), 'unread_count');

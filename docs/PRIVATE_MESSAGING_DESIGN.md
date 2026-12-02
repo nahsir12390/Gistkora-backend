@@ -50,3 +50,5 @@ Keep `PRIVATE_MESSAGING_ENABLED=false` outside approved environments. An isolate
 ## Phase 9B
 
 Voice reuses the existing pair lock, message IDs, receipt watermarks, reporting and conversation authorization. Message deletion blocks playback while retaining referenced media for moderation policy review. See [voice notes](VOICE_NOTES_DESIGN.md) and [notifications](NOTIFICATIONS_DESIGN.md).
+
+An authorized participant receives the other participant's ordinary display name in chat summaries, including for private profiles. The API returns no other profile fields through this exception. Blocking, connection removal, or lost eligibility hide the conversation through the existing access query.

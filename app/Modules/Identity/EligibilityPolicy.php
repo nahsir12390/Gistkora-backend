@@ -62,6 +62,7 @@ final class EligibilityPolicy
             'adult_social' => self::canAccessAdultFeatures($user),
             'dating_discovery' => config('dating.discovery_enabled') && self::canAccessAdultFeatures($user),
             'adult_matching' => config('dating.matching_enabled') && self::canAccessAdultFeatures($user),
+            'in_app_notifications' => config('communications.notifications_enabled') && self::canAccessAdultFeatures($user),
             'private_chat' => config('messaging.enabled') && self::canAccessAdultFeatures($user),
             'report_users' => $user->isActive(),
             'manage_blocks' => $user->isActive(),

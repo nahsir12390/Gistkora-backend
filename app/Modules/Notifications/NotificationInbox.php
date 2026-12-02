@@ -8,6 +8,7 @@ use App\Modules\Dating\DatingAccess;
 use App\Modules\Feed\FeedAccess;
 use App\Modules\Identity\EligibilityPolicy;
 use App\Modules\Messaging\ConversationAccess;
+use App\Modules\Messaging\ConversationChanged;
 use App\Modules\SocialGraph\UserBlock;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Bus;
@@ -39,6 +40,9 @@ final class NotificationInbox
             DB::table('in_app_notifications')->where(['user_id' => $recipient, 'category' => $category, 'subject_id' => $subject])->delete();
 
             return;
+        }
+        if (config('messaging.realtime') && config('messaging.enabled')) {
+            event(new ConversationChanged([$recipient], 'notification_created'));
         }
         if (config('communications.push_enabled') && $this->preferences->get($recipient)['push']) {
             DB::afterCommit(static fn () => rescue(static fn () => Bus::dispatch(new DeliverPush($id, $recipient))));

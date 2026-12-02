@@ -32,14 +32,25 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
         DB::table('dating_matches')->insert([...$pair, 'matched_at' => now()]);
         $this->postJson(self::ROOT, $input, $headers)->assertNotFound();
         $this->postJson(self::ROOT, ['peer_id' => $a->id], $headers)->assertUnprocessable();
-        $profile = $b->profile()->create(['display_name' => 'Dating test peer', 'visibility' => 'private']);
+        $b->profile()->create([
+            'display_name' => 'Dating test peer',
+            'username' => 'private_chat_peer',
+            'bio' => 'Private biography',
+            'visibility' => 'private',
+        ]);
         $this->connect($a, $b);
         $id = $this->postJson(self::ROOT, $input, $headers)->assertCreated()
-            ->assertJsonPath('data.peer_id', $b->id)->assertJsonPath('data.peer_display_name', null)->json('data.id');
-        $profile->update(['visibility' => 'public']);
+            ->assertJsonPath('data.peer_id', $b->id)->assertJsonPath('data.peer_display_name', 'Dating test peer')->json('data.id');
         $this->getJson(self::ROOT.'/'.$id, $headers)->assertOk()
             ->assertJsonPath('data.peer_display_name', 'Dating test peer')
-            ->assertJsonPath('data.text_max', config('messaging.text_max'));
+            ->assertJsonPath('data.text_max', config('messaging.text_max'))
+            ->assertJsonMissingPath('data.username')
+            ->assertJsonMissingPath('data.bio')
+            ->assertJsonMissingPath('data.email')
+            ->assertJsonMissingPath('data.photo');
+        $this->getJson('/api/v1/me/conversations', $headers)->assertOk()
+            ->assertJsonPath('data.items.0.peer_display_name', 'Dating test peer');
+        $this->getJson('/api/v1/profiles/private_chat_peer', $headers)->assertNotFound();
         $this->postJson(self::ROOT, ['peer_id' => $a->id], $this->headers($b))->assertOk()->assertJsonPath('data.id', $id);
         $this->assertDatabaseCount('private_conversations', 1);
         $this->assertDatabaseCount('private_conversation_participants', 2);
