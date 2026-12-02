@@ -4,10 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Modules\Messaging\ConversationChanged;
+use App\Modules\Messaging\ConversationTyping;
 use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Tests\IsolatedDatabaseTestCase;
 
@@ -175,6 +177,31 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
         $event = new ConversationChanged([$a->id], 'message_persisted');
         $this->assertInstanceOf(ShouldDispatchAfterCommit::class, $event);
         $this->assertSame([], $event->broadcastWith());
+    }
+
+    public function test_typing_is_ephemeral_and_only_reaches_an_accepted_conversation_peer(): void
+    {
+        config(['messaging.enabled' => true, 'messaging.realtime' => false]);
+        $sender = $this->adult();
+        $peer = $this->adult();
+        $id = $this->conversation($sender, $peer);
+        $path = self::ROOT.'/'.$id.'/typing';
+        $headers = $this->headers($sender);
+
+        Event::fake([ConversationTyping::class]);
+        $this->postJson($path, [], $headers)->assertNotFound();
+        config(['messaging.realtime' => true]);
+        Auth::forgetGuards();
+        $this->postJson($path)->assertUnauthorized();
+        $this->postJson($path, [], $this->headers($this->adult()))->assertNotFound();
+        $this->postJson($path, [], $this->headers($sender))->assertNoContent();
+        Event::assertDispatchedOnce(ConversationTyping::class);
+        Event::assertDispatched(ConversationTyping::class, fn (ConversationTyping $event): bool => $event->broadcastOn()->name === 'private-messaging.users.'.$peer->id
+            && $event->broadcastWith() === ['conversation_id' => $id]);
+        $this->assertDatabaseCount('private_messages', 0);
+        DB::table('connections')->where('requester_id', $sender->id)->delete();
+        $this->postJson($path, [], $headers)->assertNotFound();
+        Event::assertDispatchedOnce(ConversationTyping::class);
     }
 
     public function test_database_rejects_message_sender_outside_conversation(): void

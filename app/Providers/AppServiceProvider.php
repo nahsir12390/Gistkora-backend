@@ -62,6 +62,7 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('messaging-write', fn (Request $request): Limit => Limit::perMinute(40)->by($request->user()->id));
         RateLimiter::for('voice-upload', fn (Request $request): Limit => Limit::perMinute(8)->by($request->user()->id));
         RateLimiter::for('device-write', fn (Request $request): Limit => Limit::perMinute(15)->by($request->user()->id));
+        RateLimiter::for('messaging-typing', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()->id));
         RateLimiter::for('messaging-channel', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()->id));
         RateLimiter::for('dating-discovery', fn (Request $request): array => [
             Limit::perMinute(30)->by('account:'.$request->user()->id),

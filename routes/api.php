@@ -149,6 +149,7 @@ Route::middleware(['auth:sanctum', 'throttle:account', RestrictMobileSession::cl
             Route::prefix('/conversations/{conversation}')->where(['conversation' => $id])->group(function () use ($id): void {
                 Route::get('/', 'show');
                 Route::get('/messages', 'history');
+                Route::post('/typing', 'typing')->middleware('throttle:messaging-typing');
                 Route::post('/messages/voice', 'sendVoice')->middleware('throttle:voice-upload');
                 Route::get('/messages/{message}/audio', 'audio')->where('message', $id);
                 Route::middleware('throttle:messaging-write')->group(function () use ($id): void {

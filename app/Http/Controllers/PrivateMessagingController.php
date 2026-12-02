@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Http\Responses\ApiResponse;
 use App\Models\User;
 use App\Modules\Messaging\Audio\VoiceNotes;
+use App\Modules\Messaging\ConversationAccess;
+use App\Modules\Messaging\ConversationTyping;
 use App\Modules\Messaging\ReadConversations;
 use App\Modules\Messaging\ReportPrivateMessage;
 use App\Modules\Messaging\WriteConversations;
@@ -39,6 +41,18 @@ final class PrivateMessagingController
     public function show(Request $request): JsonResponse
     {
         return $this->json($this->reader->detail($request->user()->id, $this->id($request)));
+    }
+
+    public function typing(Request $request, ConversationAccess $access): Response
+    {
+        abort_unless(config('messaging.realtime'), 404);
+        $id = $this->id($request);
+        $peer = $access->visible($request->user()->id)->where('conversations.id', $id)->value('peer.id');
+        abort_if($peer === null, 404);
+
+        event(new ConversationTyping((int) $peer, $id));
+
+        return response()->noContent();
     }
 
     public function history(Request $request): JsonResponse
