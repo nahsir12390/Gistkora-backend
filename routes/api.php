@@ -121,6 +121,7 @@ Route::middleware(['auth:sanctum', 'throttle:account', RestrictMobileSession::cl
     });
 
     Route::middleware('can:access-adult-features')->group(function () {
+        Route::get('/me/connections/{peer}/profile', [ProfileController::class, 'connectionShow'])->where('peer', '[1-9][0-9]{0,17}');
         Route::get('/people', [ProfileController::class, 'people']);
         Route::get('/profiles/{username}', [ProfileController::class, 'publicShow'])->where('username', '[A-Za-z0-9_]{3,24}');
         Route::get('/profiles/{username}/photo', [ProfileController::class, 'publicPhoto'])->where('username', '[A-Za-z0-9_]{3,24}');

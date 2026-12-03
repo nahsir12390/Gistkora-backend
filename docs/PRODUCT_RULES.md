@@ -60,3 +60,5 @@ Administrator access is assigned explicitly and uses least privilege. Community 
 ## Phase 10B
 
 Report counts do not determine guilt. Moderation requires named decisions and structured reasons. Appeal outcomes preserve the source decision, and an accepted appeal does not restore account access automatically.
+
+A visible pending or accepted connection can open a private profile page showing only its private status. Private profile content and photos remain restricted. Blocked and ineligible accounts remain unavailable.

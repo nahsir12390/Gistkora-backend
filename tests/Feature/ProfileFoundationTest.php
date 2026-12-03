@@ -76,6 +76,32 @@ class ProfileFoundationTest extends IsolatedDatabaseTestCase
         $this->getJson($path, $viewerHeaders)->assertNotFound();
     }
 
+    public function test_connection_profile_opens_a_redacted_private_page_for_visible_connections(): void
+    {
+        $viewer = User::factory()->create(['adult_eligibility_status' => 'verified']);
+        $peer = User::factory()->create(['adult_eligibility_status' => 'verified']);
+        $profile = $peer->profile()->create([
+            'username' => 'private_peer', 'display_name' => 'Private name',
+            'visibility' => 'private', 'biography' => 'Private bio',
+        ]);
+        $headers = $this->authenticate($viewer);
+        $path = '/api/v1/me/connections/'.$peer->id.'/profile';
+        $this->getJson($path, $headers)->assertNotFound();
+        DB::table('connections')->insert([
+            'lower_user_id' => $viewer->id, 'higher_user_id' => $peer->id,
+            'requester_id' => $peer->id, 'status' => 'pending',
+        ]);
+        $this->getJson($path, $headers)->assertOk()->assertExactJson(['data' => ['visibility' => 'private']]);
+        $this->getJson('/api/v1/profiles/private_peer/photo', $headers)->assertNotFound();
+        DB::table('connections')->where('lower_user_id', $viewer->id)->update(['status' => 'accepted']);
+        $this->getJson($path, $headers)->assertOk()->assertExactJson(['data' => ['visibility' => 'private']]);
+        $profile->update(['visibility' => 'public']);
+        $this->getJson($path, $headers)->assertOk()->assertJsonPath('data.username', 'private_peer');
+        $profile->update(['visibility' => 'private']);
+        $this->putJson('/api/v1/users/'.$peer->id.'/block', [], $headers)->assertNoContent();
+        $this->getJson($path, $headers)->assertNotFound();
+    }
+
     public function test_people_directory_requires_opt_in_public_profile_and_excludes_blocks(): void
     {
         $this->getJson('/api/v1/people')->assertUnauthorized();

@@ -11,6 +11,7 @@ use App\Modules\Profiles\Interest;
 use App\Modules\Profiles\ManageProfile;
 use App\Modules\Profiles\NormalizeProfilePhoto;
 use App\Modules\Profiles\ProfilePhoto;
+use App\Modules\SocialGraph\SocialGraph;
 use App\Modules\SocialGraph\UserBlock;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
@@ -105,6 +106,24 @@ final class ProfileController
     public function publicShow(Request $request, string $username): JsonResponse
     {
         return $this->profileResponse($this->profiles->publicProfile($request->user(), $username), public: true);
+    }
+
+    public function connectionShow(Request $request, User $peer, SocialGraph $graph): JsonResponse
+    {
+        $viewer = $request->user();
+        abort_unless(
+            $graph->connections($viewer->id, 'accepted')->where('edges.user_id', $peer->id)->exists()
+            || $graph->connections($viewer->id, 'pending')->where('edges.user_id', $peer->id)->exists(),
+            404,
+        );
+
+        $profile = $peer->profile()->first();
+        abort_if($profile === null || $profile->missingRequiredFields() !== [], 404);
+        if ($profile->visibility !== 'public') {
+            return ApiResponse::success(['visibility' => 'private'])->header('Cache-Control', 'no-store');
+        }
+
+        return $this->publicShow($request, $profile->username);
     }
 
     public function catalog(): JsonResponse
