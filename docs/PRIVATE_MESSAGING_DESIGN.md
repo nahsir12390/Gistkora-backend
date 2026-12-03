@@ -52,3 +52,9 @@ Keep `PRIVATE_MESSAGING_ENABLED=false` outside approved environments. An isolate
 Voice reuses the existing pair lock, message IDs, receipt watermarks, reporting and conversation authorization. Message deletion blocks playback while retaining referenced media for moderation policy review. See [voice notes](VOICE_NOTES_DESIGN.md) and [notifications](NOTIFICATIONS_DESIGN.md).
 
 An authorized participant receives the other participant's ordinary display name in chat summaries, including for private profiles. The API returns no other profile fields through this exception. Blocking, connection removal, or lost eligibility hide the conversation through the existing access query.
+
+## Replies to individual messages
+
+The text send endpoint accepts an optional integer `reply_to_message_id`. The target must be an accessible, undeleted message in the same conversation. Retries must reuse the same target and client message ID. Voice messages can be quoted while voice notes are enabled. Reply sends in this release are text.
+
+Send and history responses include `reply_to` for replies. The quote contains the message ID, type, sender ID and a preview of up to 140 characters for text. If the original is deleted, the quote becomes unavailable and the sender and preview are withheld. Quotes are resolved from current authorized records at read time.

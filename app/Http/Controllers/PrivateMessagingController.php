@@ -74,13 +74,18 @@ final class PrivateMessagingController
             'type' => ['sometimes', 'required', 'string', 'in:text'],
             'client_message_id' => ['required', 'uuid'],
             'body' => ['required', 'string', 'max:'.config('messaging.text_max')],
+            'reply_to_message_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
         ]);
         if (blank($input['body'])) {
             throw ValidationException::withMessages(['body' => 'Enter a message.']);
         }
-        [$message, $status] = $this->writer->send($request->user(), $this->id($request), strtolower($input['client_message_id']), $input['body']);
+        $id = $this->id($request);
+        [$message, $status] = $this->writer->send(
+            $request->user(), $id, strtolower($input['client_message_id']), $input['body'],
+            isset($input['reply_to_message_id']) ? (int) $input['reply_to_message_id'] : null,
+        );
 
-        return $this->json(['conversation_id' => $this->id($request), 'message' => $this->reader->message($message)], $status);
+        return $this->json(['conversation_id' => $id, 'message' => $this->reader->withReplies(collect([$message]), $id)->first()], $status);
     }
 
     public function delete(Request $request): Response

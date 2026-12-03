@@ -36,19 +36,28 @@ final class WriteConversations
         }, 'peer_id');
     }
 
-    public function send(User $actor, int $conversation, string $uuid, string $body): array
+    public function send(User $actor, int $conversation, string $uuid, string $body, ?int $replyTo = null): array
     {
-        return $this->locked($actor, $conversation, function (User $owner, User $peer) use ($conversation, $uuid, $body): array {
+        return $this->locked($actor, $conversation, function (User $owner, User $peer) use ($conversation, $uuid, $body, $replyTo): array {
             $old = $this->messages($conversation)->where('sender_id', $owner->id)->where('client_message_id', $uuid)->first();
             if ($old) {
-                if ($old->deleted_at !== null || $old->type !== 'text' || $old->body !== $body) {
+                if ($old->deleted_at !== null || $old->type !== 'text' || $old->body !== $body
+                    || ($old->reply_to_message_id === null ? null : (int) $old->reply_to_message_id) !== $replyTo) {
                     throw new ApiException(409, 'private_message_id_conflict', 'This message ID cannot be reused.');
                 }
 
                 return [$old, 200];
             }
 
-            return [$this->persist($owner, $peer, $conversation, $uuid, 'text', $body), 201];
+            if ($replyTo !== null) {
+                $parent = $this->messages($conversation)->where('id', $replyTo)->whereNull('deleted_at');
+                if (! config('communications.voice_enabled')) {
+                    $parent->where('type', '<>', 'voice');
+                }
+                abort_unless($parent->exists(), 404);
+            }
+
+            return [$this->persist($owner, $peer, $conversation, $uuid, 'text', $body, replyTo: $replyTo), 201];
         });
     }
 
@@ -73,11 +82,11 @@ final class WriteConversations
         });
     }
 
-    private function persist(User $owner, User $peer, int $conversation, string $uuid, string $type, string $body, ?array $audio = null): object
+    private function persist(User $owner, User $peer, int $conversation, string $uuid, string $type, string $body, ?array $audio = null, ?int $replyTo = null): object
     {
         $message = $this->messages($conversation)->insertGetId([
             'conversation_id' => $conversation, 'sender_id' => $owner->id, 'client_message_id' => $uuid,
-            'type' => $type, 'body' => $body, 'created_at' => now(),
+            'type' => $type, 'body' => $body, 'reply_to_message_id' => $replyTo, 'created_at' => now(),
         ]);
         if ($audio !== null) {
             DB::table('private_message_audio')->insert(['message_id' => $message, 'created_at' => now(), ...$audio]);

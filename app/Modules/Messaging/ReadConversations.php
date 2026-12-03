@@ -6,6 +6,7 @@ use App\Modules\Feed\FeedPage;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -61,18 +62,18 @@ final class ReadConversations
         $visible = $this->access->visible($viewer)->where('conversations.id', $id);
         abort_unless($visible->exists(), 404);
         $messages = DB::table('private_messages')->where('conversation_id', $id)
-            ->whereExists($visible->selectRaw('1'))->select('id', 'conversation_id', 'sender_id', 'type', 'created_at', 'deleted_at')
+            ->whereExists($visible->selectRaw('1'))->select('id', 'conversation_id', 'sender_id', 'type', 'created_at', 'deleted_at', 'reply_to_message_id')
             ->selectRaw('CASE WHEN deleted_at IS NULL THEN body ELSE NULL END AS body');
         if (config('communications.voice_enabled')) {
             $messages->leftJoin('private_message_audio as audio', 'audio.message_id', '=', 'private_messages.id');
-            $messages->select('private_messages.id', 'conversation_id', 'sender_id', 'type', 'private_messages.created_at', 'deleted_at',
+            $messages->select('private_messages.id', 'conversation_id', 'sender_id', 'type', 'private_messages.created_at', 'deleted_at', 'reply_to_message_id',
                 'audio.duration_ms', 'audio.size_bytes', 'audio.mime_type')->selectRaw('CASE WHEN deleted_at IS NULL THEN body ELSE NULL END AS body');
         } else {
             $messages->where('type', '<>', 'voice');
         }
         if ($after === null) {
             $page = $this->pages->read($messages, 'private_messages.id', $viewer, 'private-messages:'.$id, $size, $cursor);
-            $page['items'] = $page['items']->map($this->message(...));
+            $page['items'] = $this->withReplies($page['items'], $id);
 
             return $page;
         }
@@ -80,7 +81,31 @@ final class ReadConversations
         $rows = $messages->where('id', '>', $after)->orderBy('id')->limit($size + 1)->get();
         $items = $rows->take($size);
 
-        return ['items' => $items->map($this->message(...)), 'next_after_id' => $items->last()?->id ?? $after, 'has_more' => $rows->count() > $size];
+        return ['items' => $this->withReplies($items, $id), 'next_after_id' => $items->last()?->id ?? $after, 'has_more' => $rows->count() > $size];
+    }
+
+    public function withReplies(Collection $rows, int $conversation): Collection
+    {
+        $targets = $rows->whereNull('deleted_at')->pluck('reply_to_message_id')->filter()->unique();
+        $parents = $targets->isEmpty() ? collect() : DB::table('private_messages')
+            ->where('conversation_id', $conversation)->whereIn('id', $targets)->whereNull('deleted_at')
+            ->when(! config('communications.voice_enabled'), fn ($query) => $query->where('type', '<>', 'voice'))
+            ->get(['id', 'type', 'body', 'sender_id'])->keyBy('id');
+
+        return $rows->map(function (object $row) use ($parents): array {
+            $message = $this->message($row);
+            if ($row->deleted_at === null && $row->reply_to_message_id !== null) {
+                $parent = $parents->get($row->reply_to_message_id);
+                $message['reply_to'] = [
+                    'id' => $row->reply_to_message_id,
+                    'type' => $parent?->type ?? 'unavailable',
+                    'sender_id' => $parent?->sender_id,
+                    'preview' => $parent?->type === 'text' ? mb_substr($parent->body, 0, 140) : null,
+                ];
+            }
+
+            return $message;
+        });
     }
 
     public function message(object $row): array

@@ -85,6 +85,28 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
         $this->assertDatabaseCount('private_messages', 2);
     }
 
+    public function test_replies_are_conversation_scoped_idempotent_and_redacted_after_deletion(): void
+    {
+        config(['messaging.enabled' => true]);
+        $a = $this->adult();
+        $b = $this->adult();
+        $url = self::ROOT.'/'.$this->conversation($a, $b).'/messages';
+        $otherUrl = self::ROOT.'/'.$this->conversation($b, $this->adult()).'/messages';
+        $parent = $this->postJson($url, $this->payload('Original'), $this->headers($a))
+            ->assertCreated()->json('data.message.id');
+        $payload = [...$this->payload('A reply'), 'reply_to_message_id' => $parent];
+        $this->postJson($otherUrl, $payload, $this->headers($b))->assertNotFound();
+        $reply = $this->postJson($url, $payload, $this->headers($b))->assertCreated()
+            ->assertJsonPath('data.message.reply_to.preview', 'Original')->json('data.message.id');
+        $this->postJson($url, $payload, $this->headers($b))->assertOk()->assertJsonPath('data.message.id', $reply);
+        $this->postJson($url, [...$payload, 'reply_to_message_id' => null], $this->headers($b))->assertConflict();
+        $this->getJson($url, $this->headers($a))->assertJsonPath('data.items.0.reply_to.id', $parent);
+        $this->deleteJson($url.'/'.$parent, [], $this->headers($a))->assertNoContent();
+        $this->getJson($url, $this->headers($b))->assertJsonPath('data.items.0.reply_to.type', 'unavailable')
+            ->assertJsonPath('data.items.0.reply_to.preview', null);
+        $this->postJson($url, [...$this->payload(), 'reply_to_message_id' => $parent], $this->headers($b))->assertNotFound();
+    }
+
     public function test_receipts_are_monotonic_and_preferences_are_per_account(): void
     {
         config(['messaging.enabled' => true]);
