@@ -95,12 +95,15 @@ final class CommunicationsTest extends IsolatedDatabaseTestCase
         $adult = $this->adult();
         $pending = User::factory()->create(['adult_eligibility_status' => 'pending']);
         $this->getJson('/api/v1/me/eligibility', $this->headers($adult))->assertOk()
-            ->assertJsonPath('data.capabilities.in_app_notifications', true);
+            ->assertJsonPath('data.capabilities.in_app_notifications', true)
+            ->assertJsonPath('data.capabilities.background_push', true);
         $this->getJson('/api/v1/me/eligibility', $this->headers($pending))->assertOk()
-            ->assertJsonPath('data.capabilities.in_app_notifications', false);
+            ->assertJsonPath('data.capabilities.in_app_notifications', false)
+            ->assertJsonPath('data.capabilities.background_push', false);
         config(['communications.notifications_enabled' => false]);
         $this->getJson('/api/v1/me/eligibility', $this->headers($adult))->assertOk()
-            ->assertJsonPath('data.capabilities.in_app_notifications', false);
+            ->assertJsonPath('data.capabilities.in_app_notifications', false)
+            ->assertJsonPath('data.capabilities.background_push', false);
     }
 
     public function test_inbox_ownership_pagination_muting_and_live_authorization(): void

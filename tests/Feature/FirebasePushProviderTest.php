@@ -41,6 +41,7 @@ final class FirebasePushProviderTest extends TestCase
                 && $request->hasHeader('Authorization', 'Bearer fake-oauth')
                 && $request->data() === ['message' => ['token' => 'fake-registration',
                     'notification' => ['title' => 'GistKora', 'body' => 'You have a new notification.'],
+                    'android' => ['notification' => ['sound' => 'default']],
                     'data' => ['action' => 'refresh_notifications']]]);
             Http::assertSentCount(5);
             config(['communications.push_enabled' => false]);

@@ -41,6 +41,7 @@ final class FirebasePushProvider implements PushProvider
                 'message' => [
                     'token' => $token,
                     'notification' => ['title' => 'GistKora', 'body' => 'You have a new notification.'],
+                    'android' => ['notification' => ['sound' => 'default']],
                     'data' => ['action' => 'refresh_notifications'],
                 ],
             ]);

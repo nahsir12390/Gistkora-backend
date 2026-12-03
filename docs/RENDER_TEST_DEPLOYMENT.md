@@ -37,3 +37,10 @@ After the backend build containing Reverb support is deployed, use these Render 
 | `REVERB_ALLOWED_ORIGINS` | The staging hostname without a scheme or path |
 
 Build the staging APK with `REVERB_WS_URL=wss://gistkora-staging.onrender.com` and the matching public `REVERB_APP_KEY` in addition to the HTTPS API URL and Google client ID. Only the public key belongs in the APK. Use separate test accounts and an accepted social connection. Verify new messages and receipts, private channel denial for the other account, network recovery, sign-out, and the polling fallback. Set `IN_APP_NOTIFICATIONS_ENABLED=true` on Render to test the notification inbox and foreground sound. The image includes FFmpeg and ffprobe for voice notes. Keep voice disabled until a private persistent disk or an equivalent private storage configuration is ready. Push stays disabled for this test.
+
+
+## Android background push on staging
+
+Keep push disabled until the Android Firebase build and this backend revision are deployed. Configure the Firebase project ID in `FIREBASE_PROJECT_ID` and store the service-account JSON under Render Secret Files. Set `FIREBASE_CREDENTIALS_PATH` to that file under `/etc/secrets`. Laravel and the worker run as `www-data`, which needs read access to the file. Use `QUEUE_CONNECTION=database`, keep `DB_QUEUE_RETRY_AFTER` greater than 75 seconds, and enable `IN_APP_NOTIFICATIONS_ENABLED`.
+
+When `PUSH_NOTIFICATIONS_ENABLED=true`, the startup script launches a database worker scoped to `push-notifications`. Android users opt in through Home ? Notifications ? Phone alerts. Verify with two connected test accounts by putting the recipient app in the background, then sending one test message. The Android alert contains a generic notification label. After opening the app, the inbox reads the authorized details from Laravel.
