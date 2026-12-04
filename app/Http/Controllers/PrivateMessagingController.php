@@ -4,14 +4,20 @@ namespace App\Http\Controllers;
 
 use App\Http\Responses\ApiResponse;
 use App\Models\User;
+use App\Modules\Communities\CommunityAccess;
+use App\Modules\Feed\FeedPage;
 use App\Modules\Messaging\Audio\VoiceNotes;
 use App\Modules\Messaging\ConversationAccess;
+use App\Modules\Messaging\ConversationTopics;
 use App\Modules\Messaging\ConversationTyping;
+use App\Modules\Messaging\PrivateChatGames;
 use App\Modules\Messaging\ReadConversations;
 use App\Modules\Messaging\ReportPrivateMessage;
+use App\Modules\Messaging\SharedGistCollection;
 use App\Modules\Messaging\WriteConversations;
 use App\Modules\Realtime\ReverbChannelSigner;
 use App\Modules\Safety\ReportUser;
+use App\Modules\SocialGraph\SocialGraph;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -88,6 +94,134 @@ final class PrivateMessagingController
         return $this->json(['conversation_id' => $id, 'message' => $this->reader->withReplies(
             collect([$message]), $id, $request->user()->id,
         )->first()], $status);
+    }
+
+    public function topics(Request $request, ConversationAccess $access, ConversationTopics $topics): JsonResponse
+    {
+        abort_unless($access->visible($request->user()->id)->where('conversations.id', $this->id($request))->exists(), 404);
+
+        return $this->json(['items' => $topics->categories()]);
+    }
+
+    public function shareTopic(Request $request, ConversationTopics $topics): JsonResponse
+    {
+        $input = $request->validate([
+            'topic_id' => ['required', 'string', 'max:60'],
+            'client_message_id' => ['required', 'uuid'],
+        ]);
+        $id = $this->id($request);
+        [$message, $status] = $this->writer->send(
+            $request->user(), $id, strtolower($input['client_message_id']), $topics->question($input['topic_id']), activity: 'topic',
+        );
+
+        return $this->json(['conversation_id' => $id, 'message' => $this->reader->message($message)], $status);
+    }
+
+    public function shareGist(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'post_id' => ['required', 'integer', 'min:1'],
+            'client_message_id' => ['required', 'uuid'],
+            'body' => ['nullable', 'string', 'max:'.config('messaging.text_max')],
+        ]);
+        $id = $this->id($request);
+        [$message, $status] = $this->writer->send(
+            $request->user(), $id, strtolower($input['client_message_id']), $input['body'] ?? '',
+            activity: 'gist', post: (int) $input['post_id'],
+        );
+
+        return $this->json(['conversation_id' => $id, 'message' => $this->reader->withReplies(
+            collect([$message]), $id, $request->user()->id,
+        )->first()], $status);
+    }
+
+    public function shareTargets(Request $request, SocialGraph $graph, FeedPage $pages): JsonResponse
+    {
+        $input = $request->validate(['search' => ['sometimes', 'required', 'string', 'max:80']]);
+        [$size, $cursor] = $this->page($request);
+        $viewer = $request->user()->id;
+        $query = $graph->connections($viewer, 'accepted')->reorder()
+            ->leftJoin('user_profiles as profile', fn ($join) => $join
+                ->on('profile.user_id', '=', 'edges.user_id')->where('profile.visibility', 'public'))
+            ->select('edges.connection_id as id', 'edges.user_id', 'profile.username', 'profile.display_name');
+        if (isset($input['search'])) {
+            $pattern = '%'.strtr(mb_strtolower(ltrim($input['search'], '@')), ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+            $query->where(fn ($matches) => $matches->whereRaw("LOWER(profile.username) LIKE ? ESCAPE '!'", [$pattern])
+                ->orWhereRaw("LOWER(profile.display_name) LIKE ? ESCAPE '!'", [$pattern]));
+        }
+
+        return $this->json($pages->read(
+            $query, 'edges.connection_id', $viewer, 'chat-share:'.hash('sha256', $input['search'] ?? ''), $size, $cursor,
+        ));
+    }
+
+    public function shareCommunities(Request $request, ConversationAccess $access, CommunityAccess $communities, FeedPage $pages): JsonResponse
+    {
+        [$size, $cursor] = $this->page($request);
+        $viewer = $request->user()->id;
+        $conversation = $this->id($request);
+        $peer = $access->visible($viewer)->where('conversations.id', $conversation)->value('peer.id');
+        abort_if($peer === null, 404);
+        $query = $communities->visible($viewer)
+            ->whereIn('communities.id', $communities->visible($peer)->select('communities.id'))
+            ->select('communities.id', 'communities.name');
+
+        return $this->json($pages->read($query, 'communities.id', $viewer, 'chat-communities:'.$conversation, $size, $cursor));
+    }
+
+    public function savedGists(Request $request, SharedGistCollection $collection): JsonResponse
+    {
+        $input = $request->validate(['before_id' => ['sometimes', 'required', 'integer', 'min:1']]);
+
+        return $this->json($collection->list(
+            $request->user()->id, $this->id($request), isset($input['before_id']) ? (int) $input['before_id'] : null,
+        ));
+    }
+
+    public function saveGist(Request $request, SharedGistCollection $collection): Response
+    {
+        $collection->save($request->user(), $this->id($request), (int) $request->route('message'));
+
+        return response()->noContent();
+    }
+
+    public function removeSavedGist(Request $request, SharedGistCollection $collection): Response
+    {
+        $collection->remove($request->user(), $this->id($request), (int) $request->route('item'));
+
+        return response()->noContent();
+    }
+
+    public function game(Request $request, PrivateChatGames $games): JsonResponse
+    {
+        return $this->json(['game' => $games->current($request->user()->id, $this->id($request))]);
+    }
+
+    public function inviteGame(Request $request, PrivateChatGames $games): JsonResponse
+    {
+        $input = $request->validate([
+            'kind' => ['required', Rule::in(PrivateChatGames::KINDS)],
+            'request_id' => ['required', 'uuid'],
+        ]);
+
+        return $this->json(['game' => $games->invite(
+            $request->user(), $this->id($request), $input['kind'], strtolower($input['request_id']),
+        )]);
+    }
+
+    public function gameCommand(Request $request, PrivateChatGames $games): JsonResponse
+    {
+        $input = $request->validate([
+            'request_id' => ['required', 'uuid'],
+            'revision' => ['required', 'integer', 'min:0'],
+            'round' => ['required', 'integer', 'min:1'],
+            'action' => ['required', Rule::in(['accept', 'decline', 'cancel', 'end', 'truth', 'dare', 'skip', 'answer', 'submit', 'next'])],
+            'answer' => ['required_if:action,submit', 'integer', 'between:0,2'],
+            'prediction' => ['required_if:action,submit', 'integer', 'between:0,2'],
+            'text' => ['required_if:action,answer', 'string', 'max:'.config('messaging.text_max')],
+        ]);
+
+        return $this->json(['game' => $games->command($request->user(), $this->id($request), (int) $request->route('game'), $input)]);
     }
 
     public function clear(Request $request): Response

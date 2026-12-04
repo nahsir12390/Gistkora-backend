@@ -42,3 +42,9 @@ Phase 10B added the case queue, confidential evidence, eligibility review, restr
 ## Phase 10C
 
 Phase 10C refines Filament navigation, responsive layouts, reporting charts, tables and the moderation workspace. The next step is an operational staging review before Flutter integration and public rollout.
+
+## Phase 11E interactive chat
+
+The Phase 11E.4–11E.7 implementation adds curated topics, authorized shared gist cards, conversation collections, and consent-based games. See [Interactive chat expansion](INTERACTIVE_CHAT.md) for the versioned contract, relationship semantics, migrations and two-device checklist. Phase 11F remains behind review.
+
+Phase 11E.8 prepares the [staging deployment and device acceptance](PHASE_11E8_ACCEPTANCE.md).

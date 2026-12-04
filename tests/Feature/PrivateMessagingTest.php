@@ -135,6 +135,170 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
             ->assertJsonPath('data.items.0.reply_to.preview', 'Original');
     }
 
+    public function test_curated_topics_use_conversation_permissions_and_idempotent_messages(): void
+    {
+        config(['messaging.enabled' => true]);
+        $a = $this->adult();
+        $b = $this->adult();
+        $url = self::ROOT.'/'.$this->conversation($a, $b).'/topics';
+        $this->getJson($url, $this->headers($this->adult()))->assertNotFound();
+        $topics = $this->getJson($url, $this->headers($a))->assertOk()->assertJsonCount(7, 'data.items')
+            ->json('data.items.0.topics');
+        $payload = ['client_message_id' => $this->payload()['client_message_id'], 'topic_id' => $topics[0]['id']];
+        $first = $this->postJson($url, $payload, $this->headers($a))->assertCreated()
+            ->assertJsonPath('data.message.body', $topics[0]['question'])->assertJsonPath('data.message.activity', 'topic')
+            ->json('data.message.id');
+        $this->postJson($url, $payload, $this->headers($a))->assertOk()->assertJsonPath('data.message.id', $first);
+        $this->postJson($url, [...$payload, 'topic_id' => $topics[1]['id']], $this->headers($a))->assertConflict();
+        $this->getJson(str_replace('/topics', '/messages', $url), $this->headers($b))->assertJsonPath('data.items.0.activity', 'topic');
+    }
+
+    public function test_shared_gist_and_collection_recheck_visibility_and_connection(): void
+    {
+        config(['messaging.enabled' => true]);
+        $a = $this->adult();
+        $b = $this->adult();
+        $url = self::ROOT.'/'.$this->conversation($a, $b);
+        $post = $this->postJson('/api/v1/posts', ['body' => 'A shared story'], $this->headers($a))->assertCreated()->json('data.id');
+        $payload = ['post_id' => $post, 'client_message_id' => $this->payload()['client_message_id'], 'body' => 'Read this'];
+        $this->postJson($url.'/shared-gists', $payload, $this->headers($a))->assertNotFound();
+        $this->patchJson('/api/v1/posts/'.$post, ['visibility' => 'public'], $this->headers($a))->assertOk();
+        $message = $this->postJson($url.'/shared-gists', $payload, $this->headers($a))->assertCreated()
+            ->assertJsonPath('data.message.gist.body', 'A shared story')->json('data.message.id');
+        $this->postJson($url.'/shared-gists', $payload, $this->headers($a))->assertOk()->assertJsonPath('data.message.id', $message);
+        $this->putJson($url.'/saved-gists/messages/'.$message, [], $this->headers($b))->assertNoContent();
+        $this->putJson($url.'/saved-gists/messages/'.$message, [], $this->headers($a))->assertNoContent();
+        $saved = $this->getJson($url.'/saved-gists', $this->headers($b))->assertJsonCount(1, 'data.items')
+            ->assertJsonPath('data.items.0.saved_by', 'You')->json('data.items.0.id');
+        $this->deleteJson($url, ['through_message_id' => $message], $this->headers($b))->assertNoContent();
+        $this->getJson($url.'/saved-gists', $this->headers($b))->assertJsonPath('data.items.0.gist.id', $post);
+        $this->patchJson('/api/v1/posts/'.$post, ['visibility' => 'private'], $this->headers($a))->assertOk();
+        $this->getJson($url.'/saved-gists', $this->headers($b))->assertJsonPath('data.items.0.gist', null);
+        $this->deleteJson($url.'/saved-gists/'.$saved, [], $this->headers($a))->assertNoContent();
+        $this->getJson($url.'/saved-gists', $this->headers($b))->assertJsonCount(0, 'data.items');
+        $this->putJson('/api/v1/users/'.$b->id.'/block', [], $this->headers($a))->assertNoContent();
+        $this->getJson($url.'/saved-gists', $this->headers($b))->assertNotFound();
+    }
+
+    public function test_game_consent_and_guess_submissions_use_authorized_private_rounds(): void
+    {
+        config(['messaging.enabled' => true]);
+        $a = $this->adult();
+        $b = $this->adult();
+        $url = self::ROOT.'/'.$this->conversation($a, $b).'/games';
+        $invite = ['kind' => 'guess-my-answer', 'request_id' => $this->payload()['client_message_id']];
+        $id = $this->postJson($url, $invite, $this->headers($a))->assertOk()->assertJsonPath('data.game.status', 'pending')->json('data.game.id');
+        $this->postJson($url, $invite, $this->headers($a))->assertOk()->assertJsonPath('data.game.id', $id);
+        $this->postJson($url, [...$invite, 'request_id' => $this->payload()['client_message_id']], $this->headers($b))->assertConflict();
+        $action = $url.'/'.$id.'/actions';
+        $accept = ['action' => 'accept', 'round' => 1, 'revision' => 0, 'request_id' => $this->payload()['client_message_id']];
+        $this->postJson($action, $accept, $this->headers($a))->assertForbidden();
+        $this->postJson($action, $accept, $this->headers($b))->assertOk()->assertJsonPath('data.game.status', 'active');
+        $one = ['action' => 'submit', 'round' => 1, 'revision' => 1, 'answer' => 0, 'prediction' => 1,
+            'request_id' => $this->payload()['client_message_id']];
+        $this->postJson($action, $one, $this->headers($a))->assertOk()->assertJsonPath('data.game.revealed', false);
+        $this->getJson($url, $this->headers($b))->assertOk()->assertJsonPath('data.game.peer', null)->assertJsonPath('data.game.you', null);
+        $this->postJson($action, [...$one, 'request_id' => $this->payload()['client_message_id']], $this->headers($a))->assertConflict();
+        $two = [...$one, 'answer' => 1, 'prediction' => 2, 'request_id' => $this->payload()['client_message_id']];
+        $this->postJson($action, $two, $this->headers($b))->assertOk()->assertJsonPath('data.game.revealed', true)
+            ->assertJsonPath('data.game.score.you', 0)->assertJsonPath('data.game.score.peer', 1);
+        $this->postJson($action, $two, $this->headers($b))->assertOk()->assertJsonPath('data.game.score.peer', 1);
+        $revision = 3;
+        foreach ([2, 3] as $round) {
+            $this->postJson($action, [
+                'action' => 'next', 'round' => $round - 1, 'revision' => $revision++,
+                'request_id' => $this->payload()['client_message_id'],
+            ], $this->headers($a))->assertOk()->assertJsonPath('data.game.round', $round);
+            foreach ([[$a, $one], [$b, $two]] as [$participant, $submission]) {
+                $this->postJson($action, [
+                    ...$submission, 'round' => $round, 'revision' => $revision++,
+                    'request_id' => $this->payload()['client_message_id'],
+                ], $this->headers($participant))->assertOk();
+            }
+        }
+        $this->postJson($action, [
+            'action' => 'next', 'round' => 3, 'revision' => $revision,
+            'request_id' => $this->payload()['client_message_id'],
+        ], $this->headers($a))->assertOk()->assertJsonPath('data.game.status', 'completed')
+            ->assertJsonPath('data.game.score.you', 3)->assertJsonPath('data.game.score.peer', 0);
+        $this->postJson($url, [...$invite, 'request_id' => $this->payload()['client_message_id']], $this->headers($b))
+            ->assertOk()->assertJsonPath('data.game.status', 'pending');
+        $this->getJson($url, $this->headers($this->adult()))->assertNotFound();
+        $this->deleteJson('/api/v1/users/'.$b->id.'/connection', [], $this->headers($a))->assertNoContent();
+        $this->getJson($url, $this->headers($b))->assertNotFound();
+        $this->connect($a, $b);
+        $this->getJson($url, $this->headers($b))->assertOk()->assertJsonPath('data.game', null);
+        $this->postJson($action, $two, $this->headers($b))->assertNotFound();
+    }
+
+    public function test_private_community_shares_and_target_search_respect_current_access(): void
+    {
+        config(['messaging.enabled' => true]);
+        $a = $this->adult();
+        $b = $this->adult();
+        $b->profile()->create(['username' => 'amina_reader', 'display_name' => 'Amina', 'visibility' => 'public']);
+        $url = self::ROOT.'/'.$this->conversation($a, $b);
+        $this->getJson('/api/v1/me/chat-share-targets?search=%40amina', $this->headers($a))
+            ->assertOk()->assertJsonPath('data.items.0.user_id', $b->id)->assertJsonMissingPath('data.items.0.email');
+        $community = DB::table('communities')->insertGetId([
+            'owner_id' => $a->id, 'name' => 'Readers', 'slug' => 'private-readers',
+            'visibility' => 'private', 'status' => 'active',
+        ]);
+        DB::table('community_memberships')->insert([
+            'community_id' => $community, 'user_id' => $a->id, 'role' => 'owner', 'status' => 'active',
+        ]);
+        $post = DB::table('posts')->insertGetId(['community_id' => $community, 'author_id' => $a->id, 'body' => 'Private community post']);
+        $photo = DB::table('post_media')->insertGetId([
+            'post_id' => $post, 'object_key' => 'fixture-community-chat-photo', 'width' => 32, 'height' => 32, 'size_bytes' => 128,
+        ]);
+        $payload = ['post_id' => $post, 'client_message_id' => $this->payload()['client_message_id']];
+        $this->getJson($url.'/share-communities', $this->headers($a))->assertJsonCount(0, 'data.items');
+        $this->postJson($url.'/shared-gists', $payload, $this->headers($a))->assertNotFound();
+        DB::table('community_memberships')->insert([
+            'community_id' => $community, 'user_id' => $b->id, 'role' => 'member', 'status' => 'active',
+        ]);
+        $this->getJson($url.'/share-communities', $this->headers($a))->assertJsonPath('data.items.0.id', $community);
+        $this->postJson($url.'/shared-gists', $payload, $this->headers($a))->assertCreated()
+            ->assertJsonPath('data.message.gist.community_id', $community)
+            ->assertJsonPath('data.message.gist.images.0.path', '/api/v1/communities/'.$community.'/posts/'.$post.'/media/'.$photo);
+        DB::table('community_memberships')->where('community_id', $community)->where('user_id', $b->id)->delete();
+        $this->getJson($url.'/messages', $this->headers($b))->assertJsonPath('data.items.0.gist', null);
+    }
+
+    public function test_truth_or_dare_alternates_turns_and_records_voluntary_answers_in_chat(): void
+    {
+        config(['messaging.enabled' => true]);
+        $a = $this->adult();
+        $b = $this->adult();
+        $conversation = self::ROOT.'/'.$this->conversation($a, $b);
+        foreach (['decline' => $b, 'cancel' => $a] as $action => $actor) {
+            $pending = $this->postJson($conversation.'/games', [
+                'kind' => 'truth-or-dare', 'request_id' => $this->payload()['client_message_id'],
+            ], $this->headers($a))->assertOk()->json('data.game.id');
+            $this->postJson($conversation.'/games/'.$pending.'/actions', [
+                'action' => $action, 'round' => 1, 'revision' => 0, 'request_id' => $this->payload()['client_message_id'],
+            ], $this->headers($actor))->assertOk()
+                ->assertJsonPath('data.game.status', $action === 'decline' ? 'declined' : 'cancelled');
+        }
+        $id = $this->postJson($conversation.'/games', [
+            'kind' => 'truth-or-dare', 'request_id' => $this->payload()['client_message_id'],
+        ], $this->headers($a))->assertOk()->json('data.game.id');
+        $url = $conversation.'/games/'.$id.'/actions';
+        $command = fn (string $action, int $revision, int $round = 1): array => [
+            'action' => $action, 'revision' => $revision, 'round' => $round, 'request_id' => $this->payload()['client_message_id'],
+        ];
+        $this->postJson($url, $command('accept', 0), $this->headers($b))->assertOk();
+        $this->postJson($url, $command('truth', 1), $this->headers($b))->assertForbidden();
+        $this->postJson($url, $command('truth', 1), $this->headers($a))->assertOk()->assertJsonPath('data.game.choice', 'truth');
+        $answer = [...$command('answer', 2), 'text' => 'A warm meal'];
+        $this->postJson($url, $answer, $this->headers($a))->assertOk()->assertJsonPath('data.game.round', 2);
+        $this->postJson($url, $answer, $this->headers($a))->assertOk()->assertJsonPath('data.game.round', 2);
+        $this->getJson($conversation.'/messages', $this->headers($b))->assertJsonCount(4, 'data.items')
+            ->assertJsonPath('data.items.0.body', 'A warm meal');
+        $this->postJson($url, $command('skip', 3, 2), $this->headers($b))->assertOk()->assertJsonPath('data.game.round', 3);
+        $this->postJson($url, $command('end', 4, 3), $this->headers($b))->assertOk()->assertJsonPath('data.game.status', 'ended');
+    }
+
     public function test_receipts_are_monotonic_and_preferences_are_per_account(): void
     {
         config(['messaging.enabled' => true]);
@@ -270,7 +434,7 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
         config(['messaging.enabled' => true]);
         $id = $this->conversation($this->adult(), $this->adult());
         $this->expectException(QueryException::class);
-        $this->expectExceptionCode('23000');
+        $this->expectExceptionCode(DB::connection()->getDriverName() === 'pgsql' ? '23503' : '23000');
         DB::table('private_messages')->insert([
             'conversation_id' => $id, 'sender_id' => $this->adult()->id, 'type' => 'text', 'created_at' => now(), ...$this->payload(),
         ]);

@@ -145,16 +145,27 @@ Route::middleware(['auth:sanctum', 'throttle:account', RestrictMobileSession::cl
             ->where(['conversation' => $id, 'message' => $id])->middleware(['can:use-safety', 'throttle:user-report']);
         Route::middleware('can:access-adult-features')->group(function () use ($id): void {
             Route::get('/me/conversations', 'index');
+            Route::get('/me/chat-share-targets', 'shareTargets');
             Route::post('/conversations', 'start')->middleware('throttle:messaging-write');
             Route::post('/messaging/broadcasting/auth', 'authorizeChannel')->middleware('throttle:messaging-channel');
             Route::prefix('/conversations/{conversation}')->where(['conversation' => $id])->group(function () use ($id): void {
                 Route::get('/', 'show');
                 Route::get('/messages', 'history');
+                Route::get('/topics', 'topics');
+                Route::get('/saved-gists', 'savedGists');
+                Route::get('/share-communities', 'shareCommunities');
+                Route::get('/games', 'game');
                 Route::post('/typing', 'typing')->middleware('throttle:messaging-typing');
                 Route::post('/messages/voice', 'sendVoice')->middleware('throttle:voice-upload');
                 Route::get('/messages/{message}/audio', 'audio')->where('message', $id);
                 Route::middleware('throttle:messaging-write')->group(function () use ($id): void {
                     Route::post('/messages', 'send');
+                    Route::post('/topics', 'shareTopic');
+                    Route::post('/shared-gists', 'shareGist');
+                    Route::post('/games', 'inviteGame');
+                    Route::post('/games/{game}/actions', 'gameCommand')->where('game', $id);
+                    Route::put('/saved-gists/messages/{message}', 'saveGist')->where('message', $id);
+                    Route::delete('/saved-gists/{item}', 'removeSavedGist')->where('item', $id);
                     Route::delete('/', 'clear');
                     Route::delete('/messages/{message}', 'delete')->where('message', $id);
                     Route::put('/delivered', 'receipt')->defaults('receipt', 'delivered');

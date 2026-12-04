@@ -5,8 +5,8 @@ namespace App\Modules\Messaging;
 use App\Modules\Feed\FeedPage;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -65,11 +65,11 @@ final class ReadConversations
         abort_unless($visible->exists(), 404);
         $messages = DB::table('private_messages')->where('conversation_id', $id)
             ->whereExists($visible->whereRaw('private_messages.id > COALESCE(own.cleared_through_message_id, 0)')->selectRaw('1'))
-            ->select('id', 'conversation_id', 'sender_id', 'type', 'created_at', 'deleted_at', 'reply_to_message_id')
+            ->select('id', 'conversation_id', 'sender_id', 'type', 'created_at', 'deleted_at', 'reply_to_message_id', 'activity', 'shared_post_id')
             ->selectRaw('CASE WHEN deleted_at IS NULL THEN body ELSE NULL END AS body');
         if (config('communications.voice_enabled')) {
             $messages->leftJoin('private_message_audio as audio', 'audio.message_id', '=', 'private_messages.id');
-            $messages->select('private_messages.id', 'conversation_id', 'sender_id', 'type', 'private_messages.created_at', 'deleted_at', 'reply_to_message_id',
+            $messages->select('private_messages.id', 'conversation_id', 'sender_id', 'type', 'private_messages.created_at', 'deleted_at', 'reply_to_message_id', 'activity', 'shared_post_id',
                 'audio.duration_ms', 'audio.size_bytes', 'audio.mime_type')->selectRaw('CASE WHEN deleted_at IS NULL THEN body ELSE NULL END AS body');
         } else {
             $messages->where('type', '<>', 'voice');
@@ -97,8 +97,15 @@ final class ReadConversations
             ->when(! config('communications.voice_enabled'), fn ($query) => $query->where('type', '<>', 'voice'))
             ->get(['id', 'type', 'body', 'sender_id'])->keyBy('id');
 
-        return $rows->map(function (object $row) use ($parents): array {
+        $gists = app(ChatGistAccess::class)->previews(
+            $viewer, $rows->whereNull('deleted_at')->where('activity', 'gist')->pluck('shared_post_id')->filter()->unique(),
+        );
+
+        return $rows->map(function (object $row) use ($parents, $gists): array {
             $message = $this->message($row);
+            if ($row->deleted_at === null && $row->activity === 'gist') {
+                $message['gist'] = $gists->get($row->shared_post_id);
+            }
             if ($row->deleted_at === null && $row->reply_to_message_id !== null) {
                 $parent = $parents->get($row->reply_to_message_id);
                 $message['reply_to'] = [
@@ -120,6 +127,9 @@ final class ReadConversations
             'body' => $row->deleted_at === null && $row->type === 'text' ? $row->body : null, 'created_at' => $row->created_at,
             'deleted' => $row->deleted_at !== null,
         ];
+        if ($row->deleted_at === null && ($row->activity ?? null) !== null) {
+            $message['activity'] = $row->activity;
+        }
         if ($row->type === 'voice' && $row->deleted_at === null && isset($row->duration_ms)) {
             $message['audio'] = [
                 'duration_ms' => $row->duration_ms, 'size_bytes' => $row->size_bytes, 'mime_type' => $row->mime_type,

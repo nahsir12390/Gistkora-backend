@@ -12,6 +12,7 @@ use App\Modules\Dating\ManageDating;
 use App\Modules\Dating\ManageDatingInteractions;
 use App\Modules\Identity\AdultEligibility;
 use App\Modules\Messaging\ConversationChanged;
+use App\Modules\Messaging\PrivateChatGames;
 use App\Modules\Messaging\WriteConversations;
 use App\Modules\Safety\Moderation\Cases;
 use App\Modules\SocialGraph\SocialGraph;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Tests\TestDatabase;
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 $app = require dirname(__DIR__, 2).'/bootstrap/app.php';
@@ -30,11 +32,8 @@ try {
         throw new RuntimeException('Unexpected test environment');
     }
 
-    $database = DB::connection('auth_testing')->selectOne('SELECT DATABASE() AS db_name, CURRENT_USER() AS account');
-    if ($database->db_name !== 'gistkora_test' || $database->account !== 'gistkora_test@127.0.0.1') {
-        throw new RuntimeException('Unexpected test database');
-    }
-
+    TestDatabase::configure();
+    TestDatabase::verified('auth_testing');
     DB::setDefaultConnection('auth_testing');
     if (in_array($argv[1], ['moderation-claim', 'moderation-suspend'], true)) {
         $admin = Administrator::query()->findOrFail((int) $argv[2]);
@@ -61,6 +60,14 @@ try {
     if ($argv[1] === 'moderation-declaration') {
         $app->make(AdultEligibility::class)->declare($actor, false, AdultEligibility::POLICY_VERSION);
         echo "declared\n";
+    } elseif ($argv[1] === 'game-submit') {
+        config(['messaging.enabled' => true, 'broadcasting.default' => 'null', 'queue.default' => 'sync']);
+        $game = DB::table('private_chat_games')->where('conversation_id', $peerId)->value('id');
+        $result = $app->make(PrivateChatGames::class)->command($actor, $peerId, $game, [
+            'action' => 'submit', 'revision' => 1, 'round' => 1,
+            'answer' => 0, 'prediction' => 0, 'request_id' => (string) Str::uuid(),
+        ]);
+        echo ($result['revealed'] ? 'revealed' : 'waiting')."\n";
     } elseif ($argv[1] === 'private-send') {
         config(['messaging.enabled' => true, 'broadcasting.default' => 'null', 'queue.default' => 'sync']);
         $events = 0;

@@ -36,14 +36,20 @@ final class WriteConversations
         }, 'peer_id');
     }
 
-    public function send(User $actor, int $conversation, string $uuid, string $body, ?int $replyTo = null): array
+    public function send(User $actor, int $conversation, string $uuid, string $body, ?int $replyTo = null, ?string $activity = null, ?int $post = null): array
     {
-        return $this->locked($actor, $conversation, function (User $owner, User $peer) use ($conversation, $uuid, $body, $replyTo): array {
+        return $this->locked($actor, $conversation, function (User $owner, User $peer) use ($conversation, $uuid, $body, $replyTo, $activity, $post): array {
+            if ($post !== null) {
+                $gists = app(ChatGistAccess::class);
+                $source = $gists->source($post);
+                abort_unless($source && $gists->visible($owner->id, $source) && $gists->visible($peer->id, $source), 404);
+            }
             $old = $this->messages($conversation)->where('sender_id', $owner->id)->where('client_message_id', $uuid)->first();
             $cleared = (int) $this->participant($conversation, $owner->id)->value('cleared_through_message_id');
             if ($old) {
                 if ($old->id <= $cleared || $old->deleted_at !== null || $old->type !== 'text' || $old->body !== $body
-                    || ($old->reply_to_message_id === null ? null : (int) $old->reply_to_message_id) !== $replyTo) {
+                    || ($old->reply_to_message_id === null ? null : (int) $old->reply_to_message_id) !== $replyTo
+                    || $old->activity !== $activity || ($old->shared_post_id === null ? null : (int) $old->shared_post_id) !== $post) {
                     throw new ApiException(409, 'private_message_id_conflict', 'This message ID cannot be reused.');
                 }
 
@@ -58,7 +64,7 @@ final class WriteConversations
                 abort_unless($parent->exists(), 404);
             }
 
-            return [$this->persist($owner, $peer, $conversation, $uuid, 'text', $body, replyTo: $replyTo), 201];
+            return [$this->persist($owner, $peer, $conversation, $uuid, 'text', $body, replyTo: $replyTo, activity: $activity, post: $post), 201];
         });
     }
 
@@ -84,11 +90,12 @@ final class WriteConversations
         });
     }
 
-    private function persist(User $owner, User $peer, int $conversation, string $uuid, string $type, string $body, ?array $audio = null, ?int $replyTo = null): object
+    private function persist(User $owner, User $peer, int $conversation, string $uuid, string $type, string $body, ?array $audio = null, ?int $replyTo = null, ?string $activity = null, ?int $post = null): object
     {
         $message = $this->messages($conversation)->insertGetId([
             'conversation_id' => $conversation, 'sender_id' => $owner->id, 'client_message_id' => $uuid,
             'type' => $type, 'body' => $body, 'reply_to_message_id' => $replyTo, 'created_at' => now(),
+            'activity' => $activity, 'shared_post_id' => $post,
         ]);
         if ($audio !== null) {
             DB::table('private_message_audio')->insert(['message_id' => $message, 'created_at' => now(), ...$audio]);
@@ -157,7 +164,7 @@ final class WriteConversations
         });
     }
 
-    private function locked(User $actor, int $conversation, Closure $operation): mixed
+    public function locked(User $actor, int $conversation, Closure $operation): mixed
     {
         $row = $this->access->owned($actor->id)->where('conversations.id', $conversation)
             ->first(['conversations.lower_user_id', 'conversations.higher_user_id']);

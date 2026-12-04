@@ -7,6 +7,7 @@ use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
 use Tests\IsolatedDatabaseTestCase;
+use Tests\TestDatabase;
 
 class SocialGraphConcurrencyTest extends IsolatedDatabaseTestCase
 {
@@ -24,6 +25,7 @@ class SocialGraphConcurrencyTest extends IsolatedDatabaseTestCase
             'concurrent room submission' => ['room-send', false, ['201', '200'], 0],
             'concurrent private retry' => ['private-send', false, ['201', '200'], 0],
             'simultaneous private messages' => ['private-send', true, ['201', '201'], 0],
+            'simultaneous game choices' => ['game-submit', true, ['waiting', 'revealed'], 0],
             'block versus private message' => ['private-block', true, null, 0],
         ];
     }
@@ -32,10 +34,7 @@ class SocialGraphConcurrencyTest extends IsolatedDatabaseTestCase
     public function test_concurrent_pair_operations_are_serialized(string $secondOperation, bool $reverse, ?array $expected, int $remaining): void
     {
         config(['database.connections.graph_fixtures' => config('database.connections.auth_testing')]);
-        $fixtures = DB::connection('graph_fixtures');
-        $database = $fixtures->selectOne('SELECT DATABASE() AS db_name, CURRENT_USER() AS account');
-        $this->assertSame('gistkora_test', $database->db_name);
-        $this->assertSame('gistkora_test@127.0.0.1', $database->account);
+        $fixtures = TestDatabase::verified('graph_fixtures');
 
         $ids = [];
         $workers = [];
@@ -59,12 +58,22 @@ class SocialGraphConcurrencyTest extends IsolatedDatabaseTestCase
             }
             [$first, $second] = $ids;
             $conversation = null;
-            if (in_array($secondOperation, ['private-send', 'private-block'], true)) {
+            if (in_array($secondOperation, ['private-send', 'private-block', 'game-submit'], true)) {
                 $pair = ['lower_user_id' => $first, 'higher_user_id' => $second];
-                $fixtures->table('connections')->insert([...$pair, 'requester_id' => $first, 'status' => 'accepted']);
+                $connection = $fixtures->table('connections')->insertGetId([...$pair, 'requester_id' => $first, 'status' => 'accepted']);
                 $conversation = $fixtures->table('private_conversations')->insertGetId($pair);
                 foreach ($ids as $id) {
                     $fixtures->table('private_conversation_participants')->insert(['conversation_id' => $conversation, 'user_id' => $id]);
+                }
+                if ($secondOperation === 'game-submit') {
+                    $fixtures->table('private_chat_games')->insert([
+                        'conversation_id' => $conversation, 'connection_id' => $connection, 'invited_by' => $first,
+                        'invitation_id' => (string) Str::uuid(), 'kind' => 'guess-my-answer',
+                        'status' => 'active', 'revision' => 1,
+                        'state' => json_encode([
+                            'round' => 1, 'guest' => $second, 'offset' => 0, 'submissions' => [], 'scores' => [],
+                        ], JSON_THROW_ON_ERROR),
+                    ]);
                 }
             }
             $community = in_array($secondOperation, ['community-join', 'room-send'], true) ? $fixtures->table('communities')->insertGetId([
@@ -95,6 +104,7 @@ class SocialGraphConcurrencyTest extends IsolatedDatabaseTestCase
             $fixtures->table('users')->where('id', $first)->lockForUpdate()->first();
 
             $firstAction = match (true) {
+                $secondOperation === 'game-submit' => 'game-submit',
                 $conversation !== null => 'private-send',
                 $community !== null => $secondOperation,
                 $isMatchingRace => 'like',
@@ -149,7 +159,14 @@ class SocialGraphConcurrencyTest extends IsolatedDatabaseTestCase
             if ($room !== null) {
                 $this->assertSame(1, $fixtures->table('room_messages')->where('room_id', $room)->count());
             }
-            if ($conversation !== null) {
+            if ($secondOperation === 'game-submit') {
+                $game = $fixtures->table('private_chat_games')->where('conversation_id', $conversation)->first();
+                $state = json_decode($game->state, true, flags: JSON_THROW_ON_ERROR);
+                $this->assertSame(3, $game->revision);
+                $this->assertCount(2, $state['submissions']);
+                $this->assertSame(1, $state['scores'][$first]);
+                $this->assertSame(1, $state['scores'][$second]);
+            } elseif ($conversation !== null) {
                 $messages = $fixtures->table('private_messages')->where('conversation_id', $conversation);
                 $expectedMessages = $secondOperation === 'private-block' ? (int) ($results[0] === '201') : ($reverse ? 2 : 1);
                 $this->assertSame($expectedMessages, $messages->count());

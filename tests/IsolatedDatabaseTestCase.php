@@ -12,11 +12,9 @@ abstract class IsolatedDatabaseTestCase extends TestCase
 
         $this->assertTrue($this->app->environment('testing'));
         $this->assertSame('none', config('database.default'));
+        TestDatabase::configure();
         $this->assertNotEmpty(config('database.connections.auth_testing.password'), 'Provision the isolated test database first.');
-        $connection = DB::connection('auth_testing');
-        $identity = $connection->selectOne('SELECT DATABASE() AS db_name, CURRENT_USER() AS account');
-        $this->assertSame('gistkora_test', $identity->db_name);
-        $this->assertSame('gistkora_test@127.0.0.1', $identity->account);
+        $connection = TestDatabase::verified('auth_testing');
         DB::setDefaultConnection('auth_testing');
         $connection->beginTransaction();
         $this->beforeApplicationDestroyed(fn () => $connection->rollBack());
