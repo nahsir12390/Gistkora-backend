@@ -23,7 +23,15 @@ use App\Http\Middleware\RestrictMobileSession;
 use App\Http\Responses\ApiResponse;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/health', fn () => ApiResponse::success(['status' => 'ok']))->name('api.v1.health');
+Route::get('/health', function () {
+    $response = ApiResponse::success(['status' => 'ok']);
+    $revision = getenv('RENDER_GIT_COMMIT');
+    if (is_string($revision) && preg_match('/\A[a-f0-9]{40}\z/', $revision)) {
+        $response->header('X-GistKora-Revision', $revision);
+    }
+
+    return $response;
+})->name('api.v1.health');
 
 Route::post('/auth/google', [AccountController::class, 'google'])->middleware('throttle:google-sign-in');
 

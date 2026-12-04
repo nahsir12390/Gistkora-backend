@@ -59,7 +59,7 @@ final class DeliverPush implements ShouldQueue
             return 0;
         }
         try {
-            $result = $provider->send(Crypt::decryptString($device->encrypted_token));
+            $result = $provider->send(Crypt::decryptString($device->encrypted_token), $this->notification);
         } catch (DecryptException) {
             $result = new PushResult('invalid_token');
         }

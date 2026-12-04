@@ -131,7 +131,8 @@ final class NotificationInbox
             default => '/api/v1/me/connections',
         };
 
-        return ['id' => $row->id, 'category' => $row->category, 'path' => $path, 'read_at' => $row->read_at, 'created_at' => $row->created_at];
+        return ['id' => $row->id, 'category' => $row->category, 'path' => $path, 'read_at' => $row->read_at, 'created_at' => $row->created_at,
+            ...($row->category === 'private_message' && $row->game_id !== null ? ['game_id' => $row->game_id] : [])];
     }
 
     public function items(int $viewer): Builder
@@ -139,7 +140,15 @@ final class NotificationInbox
         return $this->visible($viewer)->select('notice.*')->selectSub(
             DB::table('private_messages')->whereColumn('private_messages.id', 'notice.subject_id')->select('conversation_id'),
             'conversation_id',
-        )->selectSub(DB::table('post_comments')->whereColumn('post_comments.id', 'notice.subject_id')->select('post_id'), 'post_id')
+        )->selectSub(DB::table('private_messages as invitation')
+            ->join('private_chat_games as game', function ($join): void {
+                $join->on('game.conversation_id', '=', 'invitation.conversation_id')
+                    ->on('game.invited_by', '=', 'invitation.sender_id')
+                    ->on('game.invitation_id', '=', 'invitation.client_message_id');
+            })
+            ->whereColumn('invitation.id', 'notice.subject_id')->where('invitation.activity', 'game')
+            ->where('game.status', 'pending')->whereNotNull('game.connection_id')->select('game.id'), 'game_id')
+            ->selectSub(DB::table('post_comments')->whereColumn('post_comments.id', 'notice.subject_id')->select('post_id'), 'post_id')
             ->selectSub(DB::table('post_comments')->join('posts', 'posts.id', '=', 'post_comments.post_id')
                 ->whereColumn('post_comments.id', 'notice.subject_id')->select('posts.community_id'), 'community_id');
     }

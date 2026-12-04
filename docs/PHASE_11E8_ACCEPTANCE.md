@@ -10,8 +10,12 @@ After the approved backend deployment is healthy, build an Android staging APK a
 
 ## Acceptance boundaries
 
-The in-app notification inbox resolves destinations through authorized REST. The Android system push uses a generic refresh payload and currently does not route a tap directly to a conversation. Track direct routing separately from alert delivery.
+Firebase sends a generic alert and the notification record ID. The foreground Open action and Android system taps, including cold starts, use the current authenticated session to mark that notice read and resolve its destination. Laravel checks notice ownership and current conversation access. A pending game invitation can open that game through the conversation. A cancelled or expired invitation falls back to the conversation. If permissions change, the app displays an unavailable state. Live delivery and taps still require the device run.
 
 An accepted social connection is required by the interactive endpoints. A dating match alone grants no access. Unmatching can preserve the connection. A block or disconnect removes access to the collection and ends access to games from that connection. A newly accepted connection restores access to the independent shared collection under current gist visibility, while the previous game stays unavailable. Deleting a participant's chat history preserves the separate shared collection.
 
-Phase closure requires a verified staging deployment, the two-phone run, and a decision about direct Android push navigation.
+Phase closure requires a verified staging deployment and the two-phone run, including Android push navigation.
+
+## Assertion count
+
+The 346-assertion change between the two 174-test reports came from moving two repeated database-identity assertions into an exception-based precondition in 173 test and fixture setups. The guard still checks the database and account, and it now additionally requires loopback. The test count and behavioral assertions were preserved.

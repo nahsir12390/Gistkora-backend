@@ -14,7 +14,7 @@ final class FirebasePushProvider implements PushProvider
 {
     private const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 
-    public function send(#[\SensitiveParameter] string $token): PushResult
+    public function send(#[\SensitiveParameter] string $token, int $notification): PushResult
     {
         if (! config('communications.push_enabled')) {
             return new PushResult('disabled');
@@ -45,7 +45,7 @@ final class FirebasePushProvider implements PushProvider
                         'priority' => 'HIGH',
                         'notification' => ['channel_id' => 'gistkora_alerts', 'sound' => 'default'],
                     ],
-                    'data' => ['action' => 'refresh_notifications'],
+                    'data' => ['action' => 'open_notification', 'notice_id' => (string) $notification],
                 ],
             ]);
             if ($response->successful()) {

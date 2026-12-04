@@ -180,13 +180,14 @@ final class CommunicationsTest extends IsolatedDatabaseTestCase
         $id = DB::table('in_app_notifications')->value('id');
         Bus::assertNothingDispatched();
         $provider = $this->mock(PushProvider::class);
-        $provider->shouldReceive('send')->once()->with(str_repeat('a', 24))->andReturn(new PushResult('sent'));
+        $provider->shouldReceive('send')->once()->with(str_repeat('a', 24), $id)->andReturn(new PushResult('sent'));
         $job = new DeliverPush($id, $peer->id);
         $job->handle(app(NotificationInbox::class), $settings, $provider);
         $job->handle(app(NotificationInbox::class), $settings, $provider);
         $this->assertDatabaseHas('push_deliveries', ['outcome' => 'sent', 'attempts' => 1]);
         $this->sendText($conversation, $sender);
-        $provider->shouldReceive('send')->once()->with(str_repeat('a', 24))->andReturn(new PushResult('invalid_token'));
+        $next = DB::table('in_app_notifications')->max('id');
+        $provider->shouldReceive('send')->once()->with(str_repeat('a', 24), $next)->andReturn(new PushResult('invalid_token'));
         (new DeliverPush(DB::table('in_app_notifications')->max('id'), $peer->id))->handle(app(NotificationInbox::class), $settings, $provider);
         $this->assertDatabaseCount('push_devices', 0);
         $this->postJson($registry, ['device_id' => (string) Str::uuid(), 'platform' => 'ios', 'registration_token' => str_repeat('b', 24)], $headers)->assertOk();

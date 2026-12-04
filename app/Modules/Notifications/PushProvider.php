@@ -4,5 +4,5 @@ namespace App\Modules\Notifications;
 
 interface PushProvider
 {
-    public function send(#[\SensitiveParameter] string $token): PushResult;
+    public function send(#[\SensitiveParameter] string $token, int $notification): PushResult;
 }

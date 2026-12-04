@@ -265,6 +265,32 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
         $this->getJson($url.'/messages', $this->headers($b))->assertJsonPath('data.items.0.gist', null);
     }
 
+    public function test_push_notice_resolves_only_for_the_current_authorized_game_recipient(): void
+    {
+        config(['messaging.enabled' => true, 'communications.notifications_enabled' => true]);
+        $sender = $this->adult();
+        $peer = $this->adult();
+        $conversation = $this->conversation($sender, $peer);
+        $url = self::ROOT.'/'.$conversation.'/games';
+        $game = $this->postJson($url, [
+            'kind' => 'truth-or-dare', 'request_id' => $this->payload()['client_message_id'],
+        ], $this->headers($sender))->assertOk()->json('data.game.id');
+        $notice = DB::table('in_app_notifications')->where('user_id', $peer->id)->value('id');
+        $open = '/api/v1/me/notifications/'.$notice.'/read';
+        $this->putJson($open, [], $this->headers($sender))->assertNotFound();
+        $this->putJson($open, [], $this->headers($peer))->assertOk()
+            ->assertJsonPath('data.path', self::ROOT.'/'.$conversation.'/messages')
+            ->assertJsonPath('data.game_id', $game)
+            ->assertJsonMissingPath('data.body');
+        $this->postJson($url.'/'.$game.'/actions', [
+            'action' => 'cancel', 'round' => 1, 'revision' => 0,
+            'request_id' => $this->payload()['client_message_id'],
+        ], $this->headers($sender))->assertOk();
+        $this->putJson($open, [], $this->headers($peer))->assertOk()->assertJsonMissingPath('data.game_id');
+        $this->putJson('/api/v1/users/'.$peer->id.'/block', [], $this->headers($sender))->assertNoContent();
+        $this->putJson($open, [], $this->headers($peer))->assertNotFound();
+    }
+
     public function test_truth_or_dare_alternates_turns_and_records_voluntary_answers_in_chat(): void
     {
         config(['messaging.enabled' => true]);

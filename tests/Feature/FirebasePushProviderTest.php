@@ -31,12 +31,12 @@ final class FirebasePushProviderTest extends TestCase
                     ]]]], 404)->push([], 400),
             ]);
             $provider = app(FirebasePushProvider::class);
-            $this->assertSame('sent', $provider->send('fake-registration')->outcome);
-            $retry = $provider->send('fake-registration');
+            $this->assertSame('sent', $provider->send('fake-registration', 91)->outcome);
+            $retry = $provider->send('fake-registration', 91);
             $this->assertSame('retry', $retry->outcome);
             $this->assertSame(120, $retry->retryAfter);
-            $this->assertSame('invalid_token', $provider->send('fake-registration')->outcome);
-            $this->assertSame('permanent_failure', $provider->send('fake-registration')->outcome);
+            $this->assertSame('invalid_token', $provider->send('fake-registration', 91)->outcome);
+            $this->assertSame('permanent_failure', $provider->send('fake-registration', 91)->outcome);
             Http::assertSent(fn (Request $request): bool => $request->url() === $endpoint
                 && $request->hasHeader('Authorization', 'Bearer fake-oauth')
                 && $request->data() === ['message' => ['token' => 'fake-registration',
@@ -45,10 +45,10 @@ final class FirebasePushProviderTest extends TestCase
                         'priority' => 'HIGH',
                         'notification' => ['channel_id' => 'gistkora_alerts', 'sound' => 'default'],
                     ],
-                    'data' => ['action' => 'refresh_notifications']]]);
+                    'data' => ['action' => 'open_notification', 'notice_id' => '91']]]);
             Http::assertSentCount(5);
             config(['communications.push_enabled' => false]);
-            $this->assertSame('disabled', $provider->send('fake-registration')->outcome);
+            $this->assertSame('disabled', $provider->send('fake-registration', 91)->outcome);
             Http::assertSentCount(5);
         } finally {
             unlink($file);
