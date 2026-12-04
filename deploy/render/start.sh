@@ -23,12 +23,16 @@ if [[ "${PRIVATE_MESSAGING_REALTIME_ENABLED:-false}" == true ]]; then
 fi
 
 if [[ "${PUSH_NOTIFICATIONS_ENABLED:-false}" == true ]]; then
-    if [[ "${IN_APP_NOTIFICATIONS_ENABLED:-false}" == true && -n "${FIREBASE_PROJECT_ID:-}" && -n "${FIREBASE_CREDENTIALS_PATH:-}" ]] &&
-        su -s /bin/sh www-data -c 'test -r "$FIREBASE_CREDENTIALS_PATH"'; then
+    if [[ "${IN_APP_NOTIFICATIONS_ENABLED:-false}" != true ]]; then
+        echo 'Push worker skipped: IN_APP_NOTIFICATIONS_ENABLED must be true.' >&2
+    elif [[ -z "${FIREBASE_PROJECT_ID:-}" || -z "${FIREBASE_CREDENTIALS_PATH:-}" ]]; then
+        echo 'Push worker skipped: set FIREBASE_PROJECT_ID and FIREBASE_CREDENTIALS_PATH.' >&2
+    elif ! su -s /bin/sh www-data -c 'test -f "$FIREBASE_CREDENTIALS_PATH" && test -r "$FIREBASE_CREDENTIALS_PATH"'; then
+        echo 'Push worker skipped: the Firebase secret file must be readable by www-data.' >&2
+    else
+        echo 'Starting database push-notifications worker.'
         su -s /bin/sh www-data -c 'exec php artisan queue:work database --queue=push-notifications --sleep=3 --timeout=75 --tries=4' &
         children+=("$!")
-    else
-        echo 'Push worker skipped: verify in-app notifications and Firebase secret file access.' >&2
     fi
 fi
 

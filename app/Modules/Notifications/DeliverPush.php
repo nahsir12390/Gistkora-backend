@@ -19,7 +19,7 @@ final class DeliverPush implements ShouldQueue
 
     public function __construct(public int $notification, public int $recipient)
     {
-        $this->onQueue('push-notifications');
+        $this->onConnection('database')->onQueue('push-notifications');
     }
 
     public function handle(NotificationInbox $inbox, NotificationPreferences $preferences, PushProvider $provider): void
@@ -29,6 +29,7 @@ final class DeliverPush implements ShouldQueue
         }
         $delay = 0;
         $devices = DB::table('push_devices')->where('user_id', $this->recipient)->limit(10)->pluck('id');
+        Log::info('Push worker processing notice.', ['registered_devices' => $devices->count()]);
         foreach ($devices as $id) {
             $delay = max($delay, DB::transaction(fn () => $this->deliver($id, $inbox, $preferences, $provider)));
         }
@@ -71,7 +72,9 @@ final class DeliverPush implements ShouldQueue
         DB::table('push_deliveries')->updateOrInsert(['notification_id' => $this->notification, 'device_id' => $id],
             ['outcome' => $result->outcome, 'attempts' => ($last?->attempts ?? 0) + 1, 'updated_at' => now()]);
         if ($result->outcome === 'permanent_failure' || $result->outcome === 'not_configured') {
-            Log::warning('Push delivery stopped.', ['notification' => $this->notification, 'device' => $id, 'outcome' => $result->outcome]);
+            Log::warning('Push delivery stopped.', ['outcome' => $result->outcome]);
+        } else {
+            Log::info('Push delivery result.', ['outcome' => $result->outcome]);
         }
 
         return $result->outcome === 'retry' ? max(1, $result->retryAfter) : 0;

@@ -13,6 +13,7 @@ use App\Modules\SocialGraph\UserBlock;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 final class NotificationInbox
 {
@@ -45,7 +46,14 @@ final class NotificationInbox
             event(new ConversationChanged([$recipient], 'notification_created'));
         }
         if (config('communications.push_enabled') && $this->preferences->get($recipient)['push']) {
-            DB::afterCommit(static fn () => rescue(static fn () => Bus::dispatch(new DeliverPush($id, $recipient))));
+            DB::afterCommit(static function () use ($id, $recipient): void {
+                try {
+                    Bus::dispatch(new DeliverPush($id, $recipient));
+                    Log::info('Push notice queued.');
+                } catch (\Throwable $error) {
+                    Log::warning('Push notice queueing failed.', ['exception' => $error::class]);
+                }
+            });
         }
     }
 
