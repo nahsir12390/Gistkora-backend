@@ -129,11 +129,16 @@ final class WriteFeed
         }, $community, activity: $liked);
     }
 
-    public function addComment(User $actor, int $post, string $body, ?int $community = null): array
+    public function addComment(User $actor, int $post, string $body, ?int $community = null, ?int $replyTo = null): array
     {
-        return $this->withPost($actor, $post, function (object $target) use ($actor, $post, $body, $community): array {
+        return $this->withPost($actor, $post, function (object $target) use ($actor, $post, $body, $community, $replyTo): array {
+            if ($replyTo !== null) {
+                abort_unless($this->access->comments($actor->id)->where('post_comments.post_id', $post)
+                    ->where('post_comments.id', $replyTo)->exists(), 404);
+            }
             $id = DB::table('post_comments')->insertGetId([
-                'post_id' => $post, 'author_id' => $actor->id, 'body' => $body, ...$this->timestamps(),
+                'post_id' => $post, 'author_id' => $actor->id, 'body' => $body,
+                'reply_to_comment_id' => $replyTo, ...$this->timestamps(),
             ]);
             if ($target->author_id !== $actor->id) {
                 $this->notifications->record($target->author_id, $community === null ? 'post_comment' : 'community_comment', $id);

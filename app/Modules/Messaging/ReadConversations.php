@@ -19,6 +19,13 @@ final class ReadConversations
         $query = $this->summaries($viewer)->where('own.archived', $archived)
             ->where(fn (Builder $view) => $view->whereNull('own.cleared_through_message_id')
                 ->orWhereColumn('conversations.last_message_id', '>', 'own.cleared_through_message_id'));
+        $query->leftJoin('private_messages as preview_message', fn ($join) => $join
+            ->on('preview_message.id', '=', 'conversations.last_message_id')
+            ->on('preview_message.conversation_id', '=', 'conversations.id')
+            ->whereNull('preview_message.deleted_at')
+            ->whereRaw('preview_message.id > COALESCE(own.cleared_through_message_id, 0)'));
+        $query->addSelect('preview_message.sender_id as preview_sender', 'preview_message.type as preview_type',
+            'preview_message.activity as preview_activity', 'preview_message.body as preview_body');
         if ($cursor !== null) {
             try {
                 $data = json_decode(Crypt::decryptString($cursor), true);
@@ -38,11 +45,29 @@ final class ReadConversations
         $last = $items->last();
 
         return [
-            'items' => $items->map($this->summary(...)),
+            'items' => $items->map(fn (object $row): array => [
+                ...$this->summary($row),
+                'preview' => $this->preview($row, $viewer),
+            ]),
             'next_cursor' => $rows->count() > $size ? Crypt::encryptString(json_encode([
                 'scope' => 'inbox-v1', 'viewer' => $viewer, 'archived' => $archived, 'last' => $last->last_message_id, 'id' => $last->id,
             ], JSON_THROW_ON_ERROR)) : null,
         ];
+    }
+
+    private function preview(object $row, int $viewer): ?array
+    {
+        if ($row->preview_type === null || ($row->preview_type === 'voice' && ! config('communications.voice_enabled'))) {
+            return null;
+        }
+        $text = match ($row->preview_activity) {
+            'topic' => 'Conversation starter',
+            'gist' => 'Shared gist',
+            'game' => 'Game invitation',
+            default => $row->preview_type === 'voice' ? 'Voice note' : mb_substr(trim($row->preview_body ?? ''), 0, 100),
+        };
+
+        return ['text' => $text, 'outgoing' => (int) $row->preview_sender === $viewer];
     }
 
     public function detail(int $viewer, int $id): array

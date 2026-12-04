@@ -126,7 +126,12 @@ final class FeedController
 
     public function addComment(Request $request): JsonResponse
     {
-        return $this->json($this->writer->addComment($request->user(), (int) $request->route('post'), $this->commentBody($request), $this->community($request)), 201);
+        $input = $request->validate(['reply_to_comment_id' => ['sometimes', 'required', 'integer', 'min:1']]);
+
+        return $this->json($this->writer->addComment(
+            $request->user(), (int) $request->route('post'), $this->commentBody($request), $this->community($request),
+            isset($input['reply_to_comment_id']) ? (int) $input['reply_to_comment_id'] : null,
+        ), 201);
     }
 
     public function editComment(Request $request): JsonResponse

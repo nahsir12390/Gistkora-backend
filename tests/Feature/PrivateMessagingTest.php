@@ -72,6 +72,9 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
         $first = $this->postJson($url, [...$payload, 'sender_id' => $b->id], $headers)->assertCreated()
             ->assertJsonPath('data.message.sender_id', $a->id)->json('data.message.id');
         $second = $this->postJson($url, $this->payload('Second'), $headers)->assertCreated()->json('data.message.id');
+        $this->getJson('/api/v1/me/conversations', $headers)
+            ->assertJsonPath('data.items.0.preview.text', 'Second')
+            ->assertJsonPath('data.items.0.preview.outgoing', true);
         $this->postJson($url, $payload, $headers)->assertOk()->assertJsonPath('data.message.id', $first);
         $this->postJson($url, [...$payload, 'body' => 'Other'], $headers)->assertConflict();
         $cursor = $this->getJson($url.'?per_page=1', $headers)->assertJsonPath('data.items.0.id', $second)->json('data.next_cursor');
@@ -83,6 +86,9 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
             ->assertJsonPath('data.items.0.body', null)->assertJsonMissingPath('data.items.0.client_message_id');
         $this->postJson($url, $payload, $this->headers($a))->assertConflict();
         $this->assertDatabaseCount('private_messages', 2);
+        $this->deleteJson($url.'/'.$second, [], $this->headers($a))->assertNoContent();
+        $this->getJson('/api/v1/me/conversations', $this->headers($b))
+            ->assertJsonPath('data.items.0.preview', null);
     }
 
     public function test_replies_are_conversation_scoped_idempotent_and_redacted_after_deletion(): void

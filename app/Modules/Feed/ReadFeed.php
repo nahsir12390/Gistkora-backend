@@ -46,13 +46,26 @@ final class ReadFeed
         $this->requirePost($viewer, $post, $community);
         $query = $this->access->comments($viewer)->where('post_comments.post_id', $post)
             ->whereExists($this->access->posts($viewer, $community)->where('posts.id', $post)->selectRaw('1'))
-            ->select('post_comments.id', 'post_comments.author_id', 'post_comments.body', 'post_comments.created_at', 'post_comments.updated_at');
+            ->select('post_comments.id', 'post_comments.author_id', 'post_comments.body', 'post_comments.created_at',
+                'post_comments.updated_at', 'post_comments.reply_to_comment_id');
 
         $page = $this->pager->read($query, 'post_comments.id', $viewer, 'comments:'.$post, $size, $cursor);
-        $authors = $this->authors($page['items'], $viewer);
-        $page['items'] = $page['items']->map(function (object $comment) use ($authors, $viewer) {
+        $parentIds = $page['items']->pluck('reply_to_comment_id')->filter()->unique();
+        $parents = $parentIds->isEmpty() ? collect() : $this->access->comments($viewer)->where('post_comments.post_id', $post)
+            ->whereIn('post_comments.id', $parentIds)->get(['post_comments.id', 'post_comments.author_id', 'post_comments.body'])->keyBy('id');
+        $authors = $this->authors($page['items']->concat($parents), $viewer);
+        $page['items'] = $page['items']->map(function (object $comment) use ($authors, $parents, $viewer) {
             $comment->is_owner = (int) $comment->author_id === $viewer;
             $comment->author = $this->author($authors->get($comment->author_id), $comment->is_owner);
+            if ($comment->reply_to_comment_id !== null) {
+                $parent = $parents->get($comment->reply_to_comment_id);
+                $comment->reply_to = $parent === null ? ['available' => false] : [
+                    'available' => true,
+                    'author' => $this->author($authors->get($parent->author_id), (int) $parent->author_id === $viewer),
+                    'excerpt' => mb_substr($parent->body, 0, 120),
+                ];
+            }
+            unset($comment->reply_to_comment_id);
 
             return $comment;
         });

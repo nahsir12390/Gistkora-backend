@@ -197,6 +197,28 @@ class SocialFeedTest extends IsolatedDatabaseTestCase
         $this->assertSoftDeleted('post_comments', ['id' => $id]);
     }
 
+    public function test_comment_reply_is_scoped_to_a_visible_comment_on_the_same_post(): void
+    {
+        $author = $this->adult();
+        $viewer = $this->adult();
+        $posts = [];
+        foreach (['First gist', 'Second gist'] as $body) {
+            $posts[] = $this->postJson(self::POSTS, ['body' => $body, 'visibility' => 'public'], $this->headers($author))
+                ->assertCreated()->json('data.id');
+        }
+        $first = self::POSTS.'/'.$posts[0].'/comments';
+        $parent = $this->postJson($first, ['body' => 'Original comment'], $this->headers($author))
+            ->assertCreated()->json('data.comment.id');
+        $reply = ['body' => 'A direct reply', 'reply_to_comment_id' => $parent];
+        $this->postJson(self::POSTS.'/'.$posts[1].'/comments', $reply, $this->headers($viewer))->assertNotFound();
+        $this->postJson($first, $reply, $this->headers($viewer))->assertCreated();
+        $this->getJson($first, $this->headers($viewer))->assertJsonPath('data.items.0.reply_to.excerpt', 'Original comment');
+        $this->deleteJson('/api/v1/comments/'.$parent, [], $this->headers($author))->assertOk();
+        $this->getJson($first, $this->headers($viewer))->assertJsonPath('data.items.0.reply_to.available', false)
+            ->assertJsonMissingPath('data.items.0.reply_to.excerpt');
+        $this->postJson($first, $reply, $this->headers($viewer))->assertNotFound();
+    }
+
     public function test_post_and_comment_reports_are_private_deduplicated_and_do_not_suspend(): void
     {
         $owner = $this->adult();
