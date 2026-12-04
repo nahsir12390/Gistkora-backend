@@ -58,3 +58,7 @@ An authorized participant receives the other participant's ordinary display name
 The text send endpoint accepts an optional integer `reply_to_message_id`. The target must be an accessible, undeleted message in the same conversation. Retries must reuse the same target and client message ID. Voice messages can be quoted while voice notes are enabled. Reply sends in this release are text.
 
 Send and history responses include `reply_to` for replies. The quote contains the message ID, type, sender ID and a preview of up to 140 characters for text. If the original is deleted, the quote becomes unavailable and the sender and preview are withheld. Quotes are resolved from current authorized records at read time.
+
+## Delete chat for me
+
+`DELETE /api/v1/conversations/{conversation}` returns 204 for an authorized participant. Send the displayed `last_message_id` as `through_message_id`, or 0 for an empty chat. The per-participant marker hides messages up to that point, including their reply excerpts, voice playback, unread counts, and notices. Repeating the same request leaves messages received after confirmation visible. The chat leaves the inbox when nothing remains. The other participant retains their history, and moderation evidence stays available under the existing reporting rules.

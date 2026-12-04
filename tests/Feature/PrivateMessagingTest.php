@@ -107,6 +107,34 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
         $this->postJson($url, [...$this->payload(), 'reply_to_message_id' => $parent], $this->headers($b))->assertNotFound();
     }
 
+    public function test_delete_chat_clears_only_the_requesting_participants_history(): void
+    {
+        config(['messaging.enabled' => true]);
+        $a = $this->adult();
+        $b = $this->adult();
+        $outsider = $this->adult();
+        $url = self::ROOT.'/'.$this->conversation($a, $b);
+        $messages = $url.'/messages';
+        $original = $this->postJson($messages, $this->payload('Original'), $this->headers($b))
+            ->assertCreated()->json('data.message.id');
+        $clear = ['through_message_id' => $original];
+        $this->deleteJson($url, [], $this->headers($a))->assertUnprocessable();
+        $this->deleteJson($url, $clear, $this->headers($outsider))->assertNotFound();
+        $this->deleteJson($url, $clear, $this->headers($a))->assertNoContent();
+        $this->getJson('/api/v1/me/conversations', $this->headers($a))->assertJsonCount(0, 'data.items');
+        $this->getJson($messages.'?after_id=0', $this->headers($a))->assertJsonCount(0, 'data.items');
+        $this->getJson($messages, $this->headers($b))->assertJsonPath('data.items.0.body', 'Original');
+        $reply = [...$this->payload('New reply'), 'reply_to_message_id' => $original];
+        $this->postJson($messages, $reply, $this->headers($a))->assertNotFound();
+        $this->postJson($messages, $reply, $this->headers($b))->assertCreated();
+        $this->deleteJson($url, $clear, $this->headers($a))->assertNoContent();
+        $this->getJson('/api/v1/me/conversations', $this->headers($a))->assertJsonCount(1, 'data.items');
+        $this->getJson($messages, $this->headers($a))->assertJsonCount(1, 'data.items')
+            ->assertJsonPath('data.items.0.reply_to.preview', null);
+        $this->getJson($messages, $this->headers($b))->assertJsonCount(2, 'data.items')
+            ->assertJsonPath('data.items.0.reply_to.preview', 'Original');
+    }
+
     public function test_receipts_are_monotonic_and_preferences_are_per_account(): void
     {
         config(['messaging.enabled' => true]);

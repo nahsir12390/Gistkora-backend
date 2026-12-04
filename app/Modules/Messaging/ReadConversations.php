@@ -16,7 +16,9 @@ final class ReadConversations
 
     public function inbox(int $viewer, bool $archived, int $size, ?string $cursor): array
     {
-        $query = $this->summaries($viewer)->where('own.archived', $archived);
+        $query = $this->summaries($viewer)->where('own.archived', $archived)
+            ->where(fn (Builder $view) => $view->whereNull('own.cleared_through_message_id')
+                ->orWhereColumn('conversations.last_message_id', '>', 'own.cleared_through_message_id'));
         if ($cursor !== null) {
             try {
                 $data = json_decode(Crypt::decryptString($cursor), true);
@@ -62,7 +64,8 @@ final class ReadConversations
         $visible = $this->access->visible($viewer)->where('conversations.id', $id);
         abort_unless($visible->exists(), 404);
         $messages = DB::table('private_messages')->where('conversation_id', $id)
-            ->whereExists($visible->selectRaw('1'))->select('id', 'conversation_id', 'sender_id', 'type', 'created_at', 'deleted_at', 'reply_to_message_id')
+            ->whereExists($visible->whereRaw('private_messages.id > COALESCE(own.cleared_through_message_id, 0)')->selectRaw('1'))
+            ->select('id', 'conversation_id', 'sender_id', 'type', 'created_at', 'deleted_at', 'reply_to_message_id')
             ->selectRaw('CASE WHEN deleted_at IS NULL THEN body ELSE NULL END AS body');
         if (config('communications.voice_enabled')) {
             $messages->leftJoin('private_message_audio as audio', 'audio.message_id', '=', 'private_messages.id');
@@ -73,7 +76,7 @@ final class ReadConversations
         }
         if ($after === null) {
             $page = $this->pages->read($messages, 'private_messages.id', $viewer, 'private-messages:'.$id, $size, $cursor);
-            $page['items'] = $this->withReplies($page['items'], $id);
+            $page['items'] = $this->withReplies($page['items'], $id, $viewer);
 
             return $page;
         }
@@ -81,14 +84,16 @@ final class ReadConversations
         $rows = $messages->where('id', '>', $after)->orderBy('id')->limit($size + 1)->get();
         $items = $rows->take($size);
 
-        return ['items' => $this->withReplies($items, $id), 'next_after_id' => $items->last()?->id ?? $after, 'has_more' => $rows->count() > $size];
+        return ['items' => $this->withReplies($items, $id, $viewer), 'next_after_id' => $items->last()?->id ?? $after, 'has_more' => $rows->count() > $size];
     }
 
-    public function withReplies(Collection $rows, int $conversation): Collection
+    public function withReplies(Collection $rows, int $conversation, int $viewer): Collection
     {
         $targets = $rows->whereNull('deleted_at')->pluck('reply_to_message_id')->filter()->unique();
         $parents = $targets->isEmpty() ? collect() : DB::table('private_messages')
             ->where('conversation_id', $conversation)->whereIn('id', $targets)->whereNull('deleted_at')
+            ->whereExists($this->access->visible($viewer)->where('conversations.id', $conversation)
+                ->whereRaw('private_messages.id > COALESCE(own.cleared_through_message_id, 0)')->selectRaw('1'))
             ->when(! config('communications.voice_enabled'), fn ($query) => $query->where('type', '<>', 'voice'))
             ->get(['id', 'type', 'body', 'sender_id'])->keyBy('id');
 
@@ -128,7 +133,8 @@ final class ReadConversations
     private function summaries(int $viewer): Builder
     {
         $unread = DB::table('private_messages')->whereColumn('conversation_id', 'conversations.id')
-            ->whereColumn('sender_id', 'peer.id')->whereColumn('id', '>', 'own.last_read_id')->whereNull('deleted_at');
+            ->whereColumn('sender_id', 'peer.id')->whereColumn('id', '>', 'own.last_read_id')->whereNull('deleted_at')
+            ->whereRaw('private_messages.id > COALESCE(own.cleared_through_message_id, 0)');
         if (! config('communications.voice_enabled')) {
             $unread->where('type', '<>', 'voice');
         }
@@ -137,7 +143,7 @@ final class ReadConversations
             ->join('private_conversation_participants as theirs', fn ($join) => $join->on('theirs.conversation_id', '=', 'conversations.id')->on('theirs.user_id', '=', 'peer.id'))
             ->leftJoin('user_profiles as peer_profile', 'peer_profile.user_id', '=', 'peer.id')
             ->select('peer_profile.display_name as peer_display_name', 'conversations.id', 'conversations.last_message_id', 'conversations.updated_at', 'peer.id as peer_id',
-                'own.last_delivered_id', 'own.last_read_id', 'own.archived', 'own.muted',
+                'own.last_delivered_id', 'own.last_read_id', 'own.archived', 'own.muted', 'own.cleared_through_message_id',
                 'theirs.last_delivered_id as peer_delivered_id', 'theirs.last_read_id as peer_read_id')
             ->selectSub($unread->selectRaw('COUNT(*)'), 'unread_count');
     }
@@ -145,7 +151,8 @@ final class ReadConversations
     private function summary(object $row): array
     {
         return [
-            'id' => $row->id, 'peer_id' => $row->peer_id, 'last_message_id' => $row->last_message_id ?: null,
+            'id' => $row->id, 'peer_id' => $row->peer_id, 'last_message_id' => $row->last_message_id > ($row->cleared_through_message_id ?? 0) ? $row->last_message_id : null,
+            'cleared_through_message_id' => $row->cleared_through_message_id,
             'peer_display_name' => $row->peer_display_name, 'text_max' => config('messaging.text_max'),
             'updated_at' => $row->updated_at, 'unread_count' => $row->unread_count,
             'archived' => (bool) $row->archived, 'muted' => (bool) $row->muted,

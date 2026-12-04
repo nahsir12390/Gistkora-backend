@@ -56,7 +56,8 @@ final class VoiceNotes
             ->join('private_messages as message', 'message.id', '=', 'audio.message_id')
             ->where('message.id', $message)->where('message.conversation_id', $conversation)->whereNull('message.deleted_at')
             ->where('message.type', 'voice')
-            ->whereExists($this->access->visible($viewer)->where('conversations.id', $conversation)->selectRaw('1'))
+            ->whereExists($this->access->visible($viewer)->where('conversations.id', $conversation)
+                ->whereRaw('message.id > COALESCE(own.cleared_through_message_id, 0)')->selectRaw('1'))
             ->first(['audio.object_key', 'audio.mime_type', 'audio.size_bytes']);
         abort_if($audio === null, 404);
         $disk = Storage::disk('voice_notes');

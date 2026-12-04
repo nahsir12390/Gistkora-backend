@@ -71,6 +71,7 @@ final class NotificationInbox
                 $messages = DB::table('private_messages as message')->whereColumn('message.id', 'notice.subject_id')
                     ->whereNull('message.deleted_at')->where('message.sender_id', '<>', $viewer)
                     ->whereExists($this->conversations->visible($viewer)->where('own.muted', false)
+                        ->whereRaw('message.id > COALESCE(own.cleared_through_message_id, 0)')
                         ->whereColumn('conversations.id', 'message.conversation_id')->selectRaw('1'))->selectRaw('1');
                 $categories = config('communications.voice_enabled') ? ['private_message', 'voice_note'] : ['private_message'];
                 $types->orWhere(fn (Builder $branch) => $branch->whereIn('notice.category', $categories)->whereExists($messages));

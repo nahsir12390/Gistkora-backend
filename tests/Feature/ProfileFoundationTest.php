@@ -118,6 +118,10 @@ class ProfileFoundationTest extends IsolatedDatabaseTestCase
         $this->getJson('/api/v1/people?search=Amina&shared=1', $headers)->assertOk()
             ->assertJsonCount(1, 'data.items')->assertJsonPath('data.items.0.username', 'campus_reader')
             ->assertJsonMissingPath('data.items.0.email');
+        $this->getJson('/api/v1/people?search=%40CAMPUS_', $headers)->assertOk()
+            ->assertJsonPath('data.items.0.username', 'campus_reader');
+        $this->getJson('/api/v1/people?search=reader', $headers)->assertOk()
+            ->assertJsonPath('data.items.0.username', 'campus_reader');
         $profile->update(['is_discoverable' => false]);
         $this->getJson('/api/v1/people', $headers)->assertJsonCount(0, 'data.items');
         $profile->update(['is_discoverable' => true]);

@@ -155,6 +155,7 @@ Route::middleware(['auth:sanctum', 'throttle:account', RestrictMobileSession::cl
                 Route::get('/messages/{message}/audio', 'audio')->where('message', $id);
                 Route::middleware('throttle:messaging-write')->group(function () use ($id): void {
                     Route::post('/messages', 'send');
+                    Route::delete('/', 'clear');
                     Route::delete('/messages/{message}', 'delete')->where('message', $id);
                     Route::put('/delivered', 'receipt')->defaults('receipt', 'delivered');
                     Route::put('/read', 'receipt')->defaults('receipt', 'read');

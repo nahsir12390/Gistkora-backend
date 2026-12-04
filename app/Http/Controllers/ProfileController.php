@@ -82,9 +82,14 @@ final class ProfileController
         UserBlock::excludePeers($query, $viewer, 'profile.user_id');
 
         if (isset($input['search'])) {
-            $prefix = strtr(mb_strtolower(trim($input['search'])), ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
-            $query->where(fn ($match) => $match->whereRaw("LOWER(profile.username) LIKE ? ESCAPE '!'", [$prefix])
-                ->orWhereRaw("LOWER(profile.display_name) LIKE ? ESCAPE '!'", [$prefix]));
+            $term = strtr(mb_strtolower(trim($input['search'])), ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $handle = str_starts_with($term, '@');
+            $query->where(function ($match) use ($term, $handle): void {
+                $match->whereRaw("LOWER(profile.username) LIKE ? ESCAPE '!'", [($handle ? substr($term, 1) : $term).'%']);
+                if (! $handle) {
+                    $match->orWhereRaw("LOWER(profile.display_name) LIKE ? ESCAPE '!'", ['%'.$term.'%']);
+                }
+            });
         }
         if ($request->boolean('shared')) {
             $query->whereExists(fn ($inner) => $inner->from('profile_interest as other')

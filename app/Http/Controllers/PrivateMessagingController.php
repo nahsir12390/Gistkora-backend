@@ -85,7 +85,17 @@ final class PrivateMessagingController
             isset($input['reply_to_message_id']) ? (int) $input['reply_to_message_id'] : null,
         );
 
-        return $this->json(['conversation_id' => $id, 'message' => $this->reader->withReplies(collect([$message]), $id)->first()], $status);
+        return $this->json(['conversation_id' => $id, 'message' => $this->reader->withReplies(
+            collect([$message]), $id, $request->user()->id,
+        )->first()], $status);
+    }
+
+    public function clear(Request $request): Response
+    {
+        $input = $request->validate(['through_message_id' => ['required', 'integer', 'min:0']]);
+        $this->writer->clear($request->user(), $this->id($request), (int) $input['through_message_id']);
+
+        return response()->noContent();
     }
 
     public function delete(Request $request): Response

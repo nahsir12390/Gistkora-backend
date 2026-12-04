@@ -40,8 +40,9 @@ final class WriteConversations
     {
         return $this->locked($actor, $conversation, function (User $owner, User $peer) use ($conversation, $uuid, $body, $replyTo): array {
             $old = $this->messages($conversation)->where('sender_id', $owner->id)->where('client_message_id', $uuid)->first();
+            $cleared = (int) $this->participant($conversation, $owner->id)->value('cleared_through_message_id');
             if ($old) {
-                if ($old->deleted_at !== null || $old->type !== 'text' || $old->body !== $body
+                if ($old->id <= $cleared || $old->deleted_at !== null || $old->type !== 'text' || $old->body !== $body
                     || ($old->reply_to_message_id === null ? null : (int) $old->reply_to_message_id) !== $replyTo) {
                     throw new ApiException(409, 'private_message_id_conflict', 'This message ID cannot be reused.');
                 }
@@ -50,7 +51,7 @@ final class WriteConversations
             }
 
             if ($replyTo !== null) {
-                $parent = $this->messages($conversation)->where('id', $replyTo)->whereNull('deleted_at');
+                $parent = $this->messages($conversation)->where('id', $replyTo)->where('id', '>', $cleared)->whereNull('deleted_at');
                 if (! config('communications.voice_enabled')) {
                     $parent->where('type', '<>', 'voice');
                 }
@@ -67,7 +68,8 @@ final class WriteConversations
             abort_unless(config('messaging.enabled') && config('communications.voice_enabled'), 404);
             $old = $this->messages($conversation)->where('sender_id', $owner->id)->where('client_message_id', $uuid)->first();
             if ($old) {
-                if ($old->deleted_at !== null || $old->type !== 'voice'
+                $cleared = (int) $this->participant($conversation, $owner->id)->value('cleared_through_message_id');
+                if ($old->id <= $cleared || $old->deleted_at !== null || $old->type !== 'voice'
                     || DB::table('private_message_audio')->where('message_id', $old->id)->value('source_hash') !== $hash) {
                     throw new ApiException(409, 'private_message_id_conflict', 'This message ID cannot be reused.');
                 }
@@ -138,6 +140,20 @@ final class WriteConversations
             }
 
             return [$field => $value];
+        });
+    }
+
+    public function clear(User $actor, int $conversation, int $through): void
+    {
+        $this->locked($actor, $conversation, function (User $owner) use ($conversation, $through): void {
+            abort_unless($through === 0 || $this->messages($conversation)->where('id', $through)->exists(), 404);
+            $updated = $this->participant($conversation, $owner->id)
+                ->where(fn (Builder $marker) => $marker->whereNull('cleared_through_message_id')
+                    ->orWhere('cleared_through_message_id', '<', $through))
+                ->update(['cleared_through_message_id' => $through, 'archived' => false]);
+            if ($updated) {
+                event(new ConversationChanged([$owner->id], 'conversation_updated'));
+            }
         });
     }
 
