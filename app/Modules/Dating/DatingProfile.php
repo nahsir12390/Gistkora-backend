@@ -9,7 +9,9 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class DatingProfile extends Model
 {
-    protected $fillable = ['biography', 'share_biography', 'dating_display_name', 'dating_intention_id', 'participation', 'visibility'];
+    protected $fillable = ['use_main_display_name', 'biography', 'share_biography', 'dating_display_name', 'dating_intention_id', 'participation', 'visibility'];
+
+    protected $casts = ['use_main_display_name' => 'boolean', 'main_interest_ids' => 'array'];
 
     protected $attributes = ['participation' => 'opted_out', 'visibility' => 'hidden'];
 
@@ -26,7 +28,7 @@ class DatingProfile extends Model
     public function missingFields(): array
     {
         return array_keys(array_filter([
-            'biography' => blank($this->biography),
+            'biography' => ! $this->use_main_display_name && blank($this->biography),
             'dating_intention_id' => $this->dating_intention_id === null,
         ]));
     }

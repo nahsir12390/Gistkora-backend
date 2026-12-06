@@ -55,6 +55,7 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('google-sign-in', fn (Request $request): Limit => Limit::perMinute(10)->by($request->ip()));
         RateLimiter::for('account', fn (Request $request): Limit => Limit::perMinute(120)->by($request->user()?->id ?? $request->ip()));
         RateLimiter::for('age-declaration', fn (Request $request): Limit => Limit::perMinute(5)->by($request->user()->id));
+        RateLimiter::for('connection-request', fn (Request $request): Limit => Limit::perMinute(10)->by($request->user()->id));
         RateLimiter::for('user-report', fn (Request $request): Limit => Limit::perMinute(10)->by($request->user()->id));
         RateLimiter::for('feed-write', fn (Request $request): Limit => Limit::perMinute(30)->by($request->user()->id));
         RateLimiter::for('room-write', fn (Request $request): Limit => Limit::perMinute(20)->by($request->user()->id));

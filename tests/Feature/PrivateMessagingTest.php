@@ -57,6 +57,55 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
         $this->getJson(self::ROOT.'/'.$id, $this->headers($this->adult()))->assertNotFound();
     }
 
+    public function test_inbox_search_scopes_cursors_and_keeps_private_usernames_hidden(): void
+    {
+        config(['messaging.enabled' => true]);
+        $viewer = $this->adult();
+        $first = $this->adult();
+        $second = $this->adult();
+        $first->profile()->create(['display_name' => 'Ada One', 'username' => 'private_ada']);
+        $public = $second->profile()->create([
+            'display_name' => 'Ada Two', 'username' => 'public_ada', 'visibility' => 'public',
+        ]);
+        $public->photo()->create(['mime_type' => 'image/jpeg', 'width' => 1, 'height' => 1, 'size_bytes' => 5, 'contents' => 'photo']);
+        $this->conversation($viewer, $first);
+        $this->conversation($viewer, $second);
+        $inbox = '/api/v1/me/conversations';
+        $headers = $this->headers($viewer);
+        $page = $this->getJson($inbox.'?search=ada&per_page=1', $headers)->assertOk()->assertJsonCount(1, 'data.items');
+        $cursor = rawurlencode($page->json('data.next_cursor'));
+        $this->getJson($inbox.'?search=one&cursor='.$cursor, $headers)->assertUnprocessable();
+        $this->getJson($inbox.'?search=ada&cursor='.$cursor, $headers)->assertOk()->assertJsonCount(1, 'data.items');
+        $this->getJson($inbox.'?search=%40private_ada', $headers)->assertOk()->assertJsonCount(0, 'data.items');
+        $this->getJson($inbox.'?search=%40public_ada', $headers)->assertOk()->assertJsonCount(1, 'data.items')
+            ->assertJsonPath('data.items.0.peer_photo_path', '/api/v1/profiles/public_ada/photo');
+        $this->getJson($inbox.'?search=%25', $headers)->assertOk()->assertJsonCount(0, 'data.items');
+    }
+
+    public function test_history_only_exposes_action_metadata_for_a_current_pending_invitation(): void
+    {
+        config(['messaging.enabled' => true]);
+        $a = $this->adult();
+        $b = $this->adult();
+        $conversation = self::ROOT.'/'.$this->conversation($a, $b);
+        $game = $this->postJson($conversation.'/games', [
+            'kind' => 'guess-my-answer', 'request_id' => (string) Str::uuid(),
+        ], $this->headers($a))->assertOk()->json('data.game.id');
+        $history = $conversation.'/messages';
+        $this->getJson($history, $this->headers($a))->assertOk()
+            ->assertJsonPath('data.items.0.game_invitation.invited_by_you', true);
+        $this->getJson($history, $this->headers($b))->assertOk()
+            ->assertJsonPath('data.items.0.game_invitation.id', $game)
+            ->assertJsonPath('data.items.0.game_invitation.invited_by_you', false)
+            ->assertJsonMissingPath('data.items.0.game_invitation.prompt')
+            ->assertJsonMissingPath('data.items.0.game_invitation.state');
+        $this->postJson($conversation.'/games/'.$game.'/actions', [
+            'action' => 'decline', 'request_id' => (string) Str::uuid(), 'revision' => 0, 'round' => 1,
+        ], $this->headers($b))->assertOk();
+        $this->getJson($history, $this->headers($b))->assertOk()
+            ->assertJsonMissingPath('data.items.0.game_invitation');
+    }
+
     public function test_text_validation_idempotent_send_tombstones_and_history(): void
     {
         config(['messaging.enabled' => true, 'messaging.text_max' => 10]);
@@ -295,6 +344,36 @@ class PrivateMessagingTest extends IsolatedDatabaseTestCase
         $this->putJson($open, [], $this->headers($peer))->assertOk()->assertJsonMissingPath('data.game_id');
         $this->putJson('/api/v1/users/'.$peer->id.'/block', [], $this->headers($sender))->assertNoContent();
         $this->putJson($open, [], $this->headers($peer))->assertNotFound();
+    }
+
+    public function test_game_prompts_do_not_repeat_across_replays_and_match_for_both_players(): void
+    {
+        config(['messaging.enabled' => true]);
+        $a = $this->adult();
+        $b = $this->adult();
+        $conversation = self::ROOT.'/'.$this->conversation($a, $b);
+        $seen = [];
+
+        for ($replay = 0; $replay < 5; $replay++) {
+            $id = $this->postJson($conversation.'/games', [
+                'kind' => 'guess-my-answer', 'request_id' => $this->payload()['client_message_id'],
+            ], $this->headers($a))->assertOk()->json('data.game.id');
+            $url = $conversation.'/games/'.$id.'/actions';
+            $accepted = $this->postJson($url, [
+                'action' => 'accept', 'round' => 1, 'revision' => 0,
+                'request_id' => $this->payload()['client_message_id'],
+            ], $this->headers($b))->assertOk()->assertJsonPath('data.game.rounds', 3);
+            $prompt = $accepted->json('data.game.prompt');
+            $this->assertIsString($prompt);
+            $this->assertNotContains($prompt, $seen);
+            $seen[] = $prompt;
+            $this->getJson($conversation.'/games', $this->headers($a))->assertOk()
+                ->assertJsonPath('data.game.prompt', $prompt);
+            $this->postJson($url, [
+                'action' => 'end', 'round' => 1, 'revision' => 1,
+                'request_id' => $this->payload()['client_message_id'],
+            ], $this->headers($a))->assertOk();
+        }
     }
 
     public function test_truth_or_dare_alternates_turns_and_records_voluntary_answers_in_chat(): void

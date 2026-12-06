@@ -41,6 +41,33 @@ class DatingFoundationTest extends IsolatedDatabaseTestCase
         $this->assertDatabaseCount('dating_profiles', 1);
     }
 
+    public function test_unified_activation_requires_the_current_name_and_keeps_a_legacy_name(): void
+    {
+        $user = $this->adult();
+        $user->profile()->create(['username' => 'one_profile', 'display_name' => 'Main Name']);
+        $headers = $this->headers($user);
+        $this->patchJson(self::BASE.'/profile', ['dating_display_name' => 'Legacy Name'], $headers)->assertOk();
+        $this->getJson(self::BASE.'/profile', $headers)->assertOk()
+            ->assertJsonPath('data.main_display_name', 'Main Name')
+            ->assertJsonPath('data.use_main_display_name', false);
+        $input = [
+            'activate' => true, 'use_main_display_name' => true,
+            'previewed_display_name' => 'Earlier Name',
+            'birth_date' => now()->subYears(26)->toDateString(),
+            'location' => 'Ikeja, Lagos', 'visibility' => 'discoverable',
+            'dating_intention_id' => DB::table('dating_intentions')->min('id'),
+        ];
+        $this->patchJson(self::BASE.'/profile', $input, $headers)->assertConflict();
+        $this->assertDatabaseHas('dating_profiles', ['user_id' => $user->id, 'participation' => 'opted_out', 'dating_display_name' => 'Legacy Name']);
+        $input['previewed_display_name'] = 'Main Name';
+        $this->patchJson(self::BASE.'/profile', $input, $headers)->assertOk()
+            ->assertJsonPath('data.use_main_display_name', true)
+            ->assertJsonPath('data.profile_complete', true)
+            ->assertJsonPath('data.dating_display_name', 'Legacy Name');
+        $this->getJson(self::BASE.'/status', $headers)->assertOk()
+            ->assertJsonPath('data.eligible_for_future_discovery', true);
+    }
+
     public function test_pending_users_can_only_prepare_private_drafts_and_suspended_users_are_denied(): void
     {
         $this->getJson(self::BASE.'/status')->assertUnauthorized();
@@ -126,7 +153,7 @@ class DatingFoundationTest extends IsolatedDatabaseTestCase
     {
         $profile = $this->adult()->datingProfile()->create();
         $this->expectException(QueryException::class);
-        $this->expectExceptionCode('23000');
+        $this->expectExceptionCode(DB::connection()->getDriverName() === 'pgsql' ? '23514' : '23000');
         $profile->preferences()->create(['min_age' => 21]);
     }
 

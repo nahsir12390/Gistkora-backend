@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Responses\ApiResponse;
 use App\Models\User;
 use App\Modules\Identity\EligibilityPolicy;
+use App\Modules\Safety\ReportUser;
 use App\Modules\SocialGraph\SocialGraph;
 use Closure;
 use Illuminate\Database\Query\Builder;
@@ -65,13 +66,30 @@ final class SocialGraphController
             'user_id' => $row->user_id,
             'status' => $status,
             'direction' => $row->requester_id === $userId ? 'outgoing' : 'incoming',
+            ...($status === 'pending' && $row->introduction !== null ? [
+                'introduction' => $row->introduction,
+                'request_id' => $row->connection_id,
+            ] : []),
         ]);
     }
 
     public function requestConnection(Request $request, User $peer): JsonResponse
     {
-        return ApiResponse::success(['connection' => $this->graph->requestConnection($request->user(), $peer->id)])
+        $input = $request->validate(['introduction' => ['nullable', 'string', 'max:240']]);
+
+        return ApiResponse::success(['connection' => $this->graph->requestConnection($request->user(), $peer->id, $input['introduction'] ?? null)])
             ->header('Cache-Control', 'no-store');
+    }
+
+    public function reportIntroduction(Request $request, User $peer): Response
+    {
+        $input = $request->validate([
+            'request_id' => ['required', 'integer', 'min:1'],
+            'reason' => ['required', \Illuminate\Validation\Rule::in(ReportUser::REASONS)],
+        ]);
+        $this->graph->reportIntroduction($request->user(), $peer->id, (int) $input['request_id'], $input['reason']);
+
+        return response()->noContent();
     }
 
     public function respondToConnection(Request $request, User $peer, string $action): Response

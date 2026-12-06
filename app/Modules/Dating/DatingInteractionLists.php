@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 
 final class DatingInteractionLists
 {
-    public function __construct(private DatingAccess $access, private DiscoveryCursor $cursor, private SocialGraph $graph) {}
+    public function __construct(private DatingAccess $access, private DiscoveryCursor $cursor, private SocialGraph $graph, private DatingProfileSources $sources) {}
 
     public function page(int $viewer, bool $matches, int $size, ?string $encoded): array
     {
@@ -22,11 +22,12 @@ final class DatingInteractionLists
             $query->where($key, '<', $this->cursor->decode($viewer, $encoded, $purpose)['id']);
         }
 
-        $rows = $query->leftJoin('dating_photos', 'dating_photos.dating_profile_id', '=', 'dating_profiles.id')
-            ->orderByDesc($key)->limit($size + 1)
-            ->get(["$key as edge_id", 'dating_profiles.id as candidate_id', 'dating_profiles.dating_display_name',
-                'users.dating_birth_date', 'users.dating_location', 'dating_profiles.user_id as peer_id',
-                'dating_photos.dating_profile_id as photo_id']);
+        $rows = $this->sources->selectCard($query
+            ->leftJoin('user_profiles as dating_identity', 'dating_identity.user_id', '=', 'dating_profiles.user_id')
+            ->select("$key as edge_id", 'dating_profiles.id as candidate_id', 'dating_profiles.dating_display_name',
+                'dating_profiles.use_main_display_name', 'dating_identity.display_name as main_display_name',
+                'users.dating_birth_date', 'users.dating_location', 'dating_profiles.user_id as peer_id'))
+            ->orderByDesc($key)->limit($size + 1)->get();
         $items = $rows->take($size);
 
         return [
@@ -39,11 +40,9 @@ final class DatingInteractionLists
         ];
     }
 
-    public function photo(int $viewer, bool $matches, string $candidate): ?string
+    public function photo(int $viewer, bool $matches, string $candidate, ?string $grant = null): ?string
     {
-        return $this->activity($viewer, $matches)
-            ->join('dating_photos', 'dating_photos.dating_profile_id', '=', 'dating_profiles.id')
-            ->where('dating_profiles.id', $candidate)->value('dating_photos.encoded_photo');
+        return $this->sources->photo($this->activity($viewer, $matches), $candidate, $grant);
     }
 
     private function activity(int $viewer, bool $matches): Builder
@@ -90,8 +89,8 @@ final class DatingInteractionLists
     {
         return [
             'candidate_id' => $item->candidate_id,
-            'photo_path' => $item->photo_id === null ? null : '/api/v1/me/dating/'.$purpose.'/'.$item->candidate_id.'/photo',
-            'display_name' => $item->dating_display_name,
+            'photo_path' => $this->sources->photoPath($item, '/api/v1/me/dating/'.$purpose.'/'.$item->candidate_id.'/photo'),
+            'display_name' => $item->use_main_display_name ? $item->main_display_name : $item->dating_display_name,
             'age' => Carbon::parse($item->dating_birth_date)->age,
             'state' => trim(last(explode(',', $item->dating_location))),
         ];

@@ -18,6 +18,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -46,12 +47,20 @@ final class ProfileController
             'is_discoverable' => ['sometimes', 'boolean:strict'],
             'allow_follows' => ['sometimes', 'boolean:strict'],
             'allow_connection_requests' => ['sometimes', 'boolean:strict'],
+            'onboarding_goals' => ['sometimes', 'array', 'list', 'max:5'],
+            'onboarding_goals.*' => ['required', 'string', 'distinct', Rule::in(UserProfile::ONBOARDING_GOALS)],
         ]);
 
         try {
             $profile = $this->profiles->update($user, function (UserProfile $profile, User $owner) use ($changes): UserProfile {
-                $profile->fill($changes)->save();
-                $owner->forceFill(['onboarding_status' => $profile->missingRequiredFields() === [] ? 'complete' : 'pending'])->save();
+                $profile->fill($changes);
+                if ($profile->isDirty('biography')) {
+                    $profile->dating_bio_revision = (string) Str::uuid();
+                }
+                $profile->save();
+                if (array_keys($changes) !== ['onboarding_goals']) {
+                    $owner->forceFill(['onboarding_status' => $profile->missingRequiredFields() === [] ? 'complete' : 'pending'])->save();
+                }
 
                 return $profile;
             });
@@ -99,11 +108,39 @@ final class ProfileController
                 ->where('profile.show_interests', true)->selectRaw('1'));
         }
 
+        $query->leftJoin('connections as directory_connection', fn ($join) => $join
+            ->whereRaw('directory_connection.lower_user_id = LEAST(?, profile.user_id)', [$viewer])
+            ->whereRaw('directory_connection.higher_user_id = GREATEST(?, profile.user_id)', [$viewer]));
         $page = app(FeedPage::class)->read(
-            $query->select('profile.id', 'profile.username', 'profile.display_name'),
+            $query->select('profile.id', 'profile.user_id', 'profile.username', 'profile.display_name', 'profile.biography',
+                'profile.allow_connection_requests', 'directory_connection.status as connection_status',
+                'directory_connection.requester_id')
+                ->selectRaw('EXISTS (SELECT 1 FROM profile_photos WHERE user_profile_id = profile.id) AS has_photo'),
             'profile.id', $viewer, 'people:'.hash('sha256', json_encode([$input['search'] ?? null, $request->boolean('shared')], JSON_THROW_ON_ERROR)),
             20, $input['cursor'] ?? null,
         );
+        $shared = DB::table('profile_interest as other')
+            ->join('user_profiles as peer_profile', 'peer_profile.id', '=', 'other.user_profile_id')
+            ->join('profile_interest as mine', 'mine.interest_id', '=', 'other.interest_id')
+            ->join('user_profiles as my_profile', 'my_profile.id', '=', 'mine.user_profile_id')
+            ->join('interests', 'interests.id', '=', 'other.interest_id')
+            ->whereIn('peer_profile.id', $page['items']->pluck('id'))->where('peer_profile.show_interests', true)
+            ->where('my_profile.user_id', $viewer)->where('interests.active', true)
+            ->orderBy('interests.name')->get(['peer_profile.id as profile_id', 'interests.name'])->groupBy('profile_id');
+        $page['items'] = $page['items']->map(fn (object $row): array => [
+            'id' => $row->id, 'user_id' => $row->user_id, 'username' => $row->username,
+            'display_name' => $row->display_name,
+            'biography' => $row->biography === null ? null : mb_substr($row->biography, 0, 120),
+            'photo_path' => $row->has_photo ? '/api/v1/profiles/'.$row->username.'/photo' : null,
+            'shared_interests' => $shared->get($row->id, collect())->pluck('name')->take(3)->values(),
+            'can_request_connection' => (bool) $row->allow_connection_requests,
+            'connection' => match (true) {
+                $row->connection_status === 'accepted' => 'connected',
+                $row->connection_status === 'pending' && (int) $row->requester_id === $viewer => 'outgoing_pending',
+                $row->connection_status === 'pending' => 'incoming_pending',
+                default => 'none',
+            },
+        ]);
 
         return ApiResponse::success($page)->header('Cache-Control', 'no-store');
     }
@@ -143,9 +180,17 @@ final class ProfileController
             'interest_ids.*' => ['required', 'integer', 'distinct', Rule::exists('interests', 'id')],
         ]);
 
-        $selected = $this->profiles->update($request->user(), function (UserProfile $profile) use ($input) {
+        $selected = $this->profiles->update($request->user(), function (UserProfile $profile, User $owner) use ($input) {
             Interest::requireSelectable($profile->interests(), $input['interest_ids']);
-            $profile->interests()->sync($input['interest_ids']);
+            $changes = $profile->interests()->sync($input['interest_ids']);
+            if ($changes['attached'] !== [] || $changes['detached'] !== []) {
+                $profile->forceFill(['dating_interests_revision' => (string) Str::uuid()])->save();
+            }
+            if ($changes['detached'] !== [] && ($dating = $owner->datingProfile)) {
+                $dating->forceFill(['main_interest_ids' => array_values(array_intersect(
+                    $dating->main_interest_ids ?? [], $input['interest_ids'],
+                ))])->save();
+            }
 
             return $this->selectedInterests($profile);
         });
@@ -160,6 +205,7 @@ final class ProfileController
 
         $profile = $this->profiles->update($request->user(), function (UserProfile $profile) use ($photo): UserProfile {
             $profile->photo()->updateOrCreate([], $photo);
+            $profile->forceFill(['dating_photo_revision' => (string) Str::uuid()])->save();
 
             return $profile;
         });
@@ -169,14 +215,26 @@ final class ProfileController
 
     public function deletePhoto(Request $request): Response
     {
-        $this->profiles->update($request->user(), fn (UserProfile $profile) => $profile->photo()->delete());
+        $this->profiles->update($request->user(), function (UserProfile $profile): void {
+            if ($profile->photo()->delete()) {
+                $profile->forceFill(['dating_photo_revision' => (string) Str::uuid()])->save();
+            }
+        });
 
         return response()->noContent();
     }
 
     public function ownPhoto(Request $request): Response
     {
-        return $this->photoResponse($request->user()->profile?->photo);
+        $revision = $request->query('r');
+        abort_if($revision !== null && (! is_string($revision) || ($revision !== 'initial' && ! Str::isUuid($revision))), 404);
+        $photo = ProfilePhoto::query()
+            ->join('user_profiles', 'user_profiles.id', '=', 'profile_photos.user_profile_id')
+            ->where('user_profiles.user_id', $request->user()->id)
+            ->when($revision !== null, fn ($query) => $query->where('user_profiles.dating_photo_revision', $revision))
+            ->select('profile_photos.*')->first();
+
+        return $this->photoResponse($photo);
     }
 
     public function publicPhoto(Request $request, string $username): Response
@@ -214,6 +272,7 @@ final class ProfileController
         ];
 
         if (! $public) {
+            $fields['onboarding_goals'] = $profile->onboarding_goals;
             $fields['visibility'] = $profile->visibility;
             $fields['show_interests'] = $profile->show_interests;
             $fields['is_discoverable'] = $profile->is_discoverable;

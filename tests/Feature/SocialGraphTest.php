@@ -11,6 +11,44 @@ use Tests\IsolatedDatabaseTestCase;
 
 class SocialGraphTest extends IsolatedDatabaseTestCase
 {
+    public function test_connection_introduction_is_private_immutable_and_reportable(): void
+    {
+        $sender = $this->member();
+        $recipient = $this->member();
+        $outsider = $this->member();
+        $requestPath = $this->peerPath($recipient).'/connection';
+        $responsePath = $this->peerPath($sender).'/connection';
+        $list = '/api/v1/me/connections?status=pending';
+        $note = 'I enjoyed your gist about local music.';
+        $senderHeaders = $this->asMember($sender);
+
+        $this->putJson($requestPath, ['introduction' => str_repeat('a', 241)], $senderHeaders)->assertUnprocessable();
+        $this->putJson($requestPath, ['introduction' => $note], $senderHeaders)->assertOk();
+        $this->putJson($requestPath, ['introduction' => 'Changed'], $senderHeaders)->assertOk();
+        $requestId = $this->getJson($list, $senderHeaders)->assertJsonPath('data.items.0.introduction', $note)->json('data.items.0.request_id');
+        $report = ['request_id' => $requestId, 'reason' => 'spam'];
+        $this->postJson($requestPath.'/report', $report, $senderHeaders)->assertNotFound();
+
+        $outsiderHeaders = $this->asMember($outsider);
+        $this->getJson($list, $outsiderHeaders)->assertJsonPath('data.items', []);
+        $this->postJson($responsePath.'/report', $report, $outsiderHeaders)->assertNotFound();
+        $recipientHeaders = $this->asMember($recipient);
+        $this->getJson($list, $recipientHeaders)->assertJsonPath('data.items.0.introduction', $note);
+        $this->postJson($responsePath.'/report', [...$report, 'request_id' => $requestId + 1], $recipientHeaders)->assertNotFound();
+        $this->postJson($responsePath.'/report', $report, $recipientHeaders)->assertNoContent();
+        $this->postJson($responsePath.'/report', $report, $recipientHeaders)->assertNoContent();
+        $this->assertDatabaseCount('connection_introduction_reports', 1);
+        $evidence = DB::table('connection_introduction_reports')->value('evidence');
+        $this->assertNotSame($note, $evidence);
+        $this->assertSame($note, \Illuminate\Support\Facades\Crypt::decryptString($evidence));
+        app(\App\Modules\Safety\Moderation\ReportSources::class)->import();
+        $this->assertDatabaseHas('moderation_cases', ['source' => 'connection_intro_reports', 'type' => 'account']);
+
+        $this->postJson($responsePath.'/accept', [], $recipientHeaders)->assertNoContent();
+        $this->assertDatabaseHas('connections', ['id' => $requestId, 'introduction' => null]);
+        $this->postJson($responsePath.'/report', $report, $recipientHeaders)->assertNotFound();
+    }
+
     public function test_network_summary_counts_only_own_visible_relationships(): void
     {
         $actor = $this->member();

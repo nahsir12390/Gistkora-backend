@@ -114,7 +114,8 @@ Route::middleware(['auth:sanctum', 'throttle:account', RestrictMobileSession::cl
         Route::prefix('/users/{peer}')->whereNumber('peer')->controller(SocialGraphController::class)->group(function () {
             Route::put('/follow', 'follow');
             Route::delete('/follow', 'unfollow');
-            Route::put('/connection', 'requestConnection');
+            Route::put('/connection', 'requestConnection')->middleware('throttle:connection-request');
+            Route::post('/connection/report', 'reportIntroduction')->middleware('throttle:user-report');
             Route::post('/connection/{action}', 'respondToConnection')->whereIn('action', ['accept', 'reject', 'cancel']);
             Route::delete('/connection', 'removeConnection');
             Route::get('/relationship', 'status');

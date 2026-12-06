@@ -11,6 +11,7 @@ use App\Modules\Messaging\NotifyConversationAccess;
 use App\Modules\Notifications\NotificationInbox;
 use Closure;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
 final class SocialGraph
@@ -37,9 +38,9 @@ final class SocialGraph
         $this->withPair($actor, $peerId, fn (User $lockedActor, User $peer) => $this->followEdge($lockedActor->id, $peer->id)->delete());
     }
 
-    public function requestConnection(User $actor, int $peerId): string
+    public function requestConnection(User $actor, int $peerId, ?string $introduction = null): string
     {
-        return $this->withPair($actor, $peerId, function (User $lockedActor, User $peer): string {
+        return $this->withPair($actor, $peerId, function (User $lockedActor, User $peer) use ($introduction): string {
             $this->requireAvailable($lockedActor, $peer);
             $connection = Connection::between($lockedActor->id, $peer->id)->first();
 
@@ -58,12 +59,33 @@ final class SocialGraph
                     'lower_user_id' => min($lockedActor->id, $peer->id),
                     'higher_user_id' => max($lockedActor->id, $peer->id),
                     'requester_id' => $lockedActor->id,
+                    'introduction' => $introduction,
                 ]);
                 $this->history->record($lockedActor->id, $peer->id, 'connection_requested');
                 $this->notifications->record($peer->id, 'connection_request', $connection->id);
             }
 
             return 'outgoing_pending';
+        });
+    }
+
+    public function reportIntroduction(User $actor, int $peerId, int $connectionId, string $reason): void
+    {
+        $this->withPair($actor, $peerId, function (User $recipient, User $sender) use ($connectionId, $reason): void {
+            $this->requireAvailable($recipient, $sender);
+            $connection = Connection::between($recipient->id, $sender->id)
+                ->whereKey($connectionId)->where('requester_id', $sender->id)
+                ->where('status', 'pending')->whereNotNull('introduction')->firstOrFail();
+
+            DB::table('connection_introduction_reports')->upsert([[
+                'connection_id' => $connection->id,
+                'reporter_id' => $recipient->id,
+                'target_id' => $sender->id,
+                'reason' => $reason,
+                'evidence' => Crypt::encryptString($connection->introduction),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]], ['connection_id'], ['connection_id']);
         });
     }
 
@@ -90,7 +112,7 @@ final class SocialGraph
             if ($action === 'accept') {
                 $this->requireAvailable($lockedActor, $peer);
                 if ($connection->status === 'pending') {
-                    $connection->update(['status' => 'accepted']);
+                    $connection->update(['status' => 'accepted', 'introduction' => null]);
                     $this->history->record($lockedActor->id, $peer->id, 'connection_accepted');
                     $this->notifications->record($peer->id, 'connection_accepted', $connection->id);
                     $this->conversationAccess->changed($lockedActor->id, $peer->id);
@@ -172,9 +194,9 @@ final class SocialGraph
     public function connections(int $viewer, string $status): Builder
     {
         $lower = DB::table('connections')->where('lower_user_id', $viewer)->where('status', $status)
-            ->select('id as connection_id', 'higher_user_id as user_id', 'requester_id');
+            ->select('id as connection_id', 'higher_user_id as user_id', 'requester_id', 'introduction');
         $higher = DB::table('connections')->where('higher_user_id', $viewer)->where('status', $status)
-            ->select('id as connection_id', 'lower_user_id as user_id', 'requester_id');
+            ->select('id as connection_id', 'lower_user_id as user_id', 'requester_id', 'introduction');
         $query = DB::query()->fromSub($lower->unionAll($higher), 'edges')->select('edges.*');
 
         return $this->visiblePeers($query, $viewer, 'edges.user_id')->orderByDesc('connection_id');

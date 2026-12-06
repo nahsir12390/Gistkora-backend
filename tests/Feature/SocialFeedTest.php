@@ -290,10 +290,14 @@ class SocialFeedTest extends IsolatedDatabaseTestCase
         $other = $this->makePost($actor);
         $comment = DB::table('post_comments')->insertGetId(['post_id' => $other, 'author_id' => $actor->id, 'body' => 'Other']);
         try {
-            DB::table('content_reports')->insert(['reporter_id' => $actor->id, 'post_id' => $post, 'comment_id' => $comment, 'reason' => 'spam']);
+            DB::transaction(fn () => DB::table('content_reports')->insert(['reporter_id' => $actor->id, 'post_id' => $post, 'comment_id' => $comment, 'reason' => 'spam']));
             $this->fail('A report accepted the wrong comment parent.');
         } catch (QueryException $exception) {
-            $this->assertSame(1452, $exception->errorInfo[1]);
+            if (DB::connection()->getDriverName() === 'pgsql') {
+                $this->assertSame('23503', $exception->getCode());
+            } else {
+                $this->assertSame(1452, $exception->errorInfo[1]);
+            }
         }
         $like = ['post_id' => $post, 'user_id' => $actor->id, 'created_at' => now()];
         DB::table('post_likes')->insert($like);

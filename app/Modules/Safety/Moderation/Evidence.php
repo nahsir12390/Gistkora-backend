@@ -5,6 +5,7 @@ namespace App\Modules\Safety\Moderation;
 use App\Models\Administrator;
 use App\Modules\Admin\AdminAudit;
 use App\Modules\Feed\FeedImages;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -17,6 +18,12 @@ final class Evidence
     public function details(Administrator $actor, int $id, string $reason): array
     {
         return $this->read($actor, $id, $reason, false, function (object $case, object $target): array {
+            if ($case->source === 'connection_intro_reports') {
+                $evidence = DB::table(ReportSources::table($case->source))->where('id', $case->report_id)->value('evidence');
+
+                return ['text' => Crypt::decryptString($evidence), 'images' => []];
+            }
+
             $live = match ($case->type) {
                 'account' => DB::table('users')->where('id', $target->target_id)->first(['account_status', 'age_declaration', 'adult_eligibility_status']),
                 'community' => DB::table('communities')->where('id', $target->target_id)->first(['name', 'description', 'status']),

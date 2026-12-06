@@ -14,7 +14,7 @@ final class ReadConversations
 {
     public function __construct(private ConversationAccess $access, private FeedPage $pages) {}
 
-    public function inbox(int $viewer, bool $archived, int $size, ?string $cursor): array
+    public function inbox(int $viewer, bool $archived, int $size, ?string $cursor, string $search = ''): array
     {
         $query = $this->summaries($viewer)->where('own.archived', $archived)
             ->where(fn (Builder $view) => $view->whereNull('own.cleared_through_message_id')
@@ -26,13 +26,30 @@ final class ReadConversations
             ->whereRaw('preview_message.id > COALESCE(own.cleared_through_message_id, 0)'));
         $query->addSelect('preview_message.sender_id as preview_sender', 'preview_message.type as preview_type',
             'preview_message.activity as preview_activity', 'preview_message.body as preview_body');
+        $search = mb_strtolower(trim($search));
+        if ($search !== '') {
+            $term = strtr(ltrim($search, '@'), ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $query->where(function (Builder $matches) use ($search, $term): void {
+                if (! str_starts_with($search, '@')) {
+                    $matches->whereRaw("LOWER(peer_profile.display_name) LIKE ? ESCAPE '!'", ['%'.$term.'%']);
+                }
+                if ($term === '') {
+                    $matches->whereRaw('1 = 0');
+
+                    return;
+                }
+                $matches->orWhere(fn (Builder $handle) => $handle->where('peer_profile.visibility', 'public')
+                    ->whereRaw("LOWER(peer_profile.username) LIKE ? ESCAPE '!'", [$term.'%']));
+            });
+        }
+        $scope = $search === '' ? 'inbox-v1' : 'inbox-search:'.hash('sha256', $search);
         if ($cursor !== null) {
             try {
                 $data = json_decode(Crypt::decryptString($cursor), true);
             } catch (DecryptException) {
                 $data = null;
             }
-            if (($data['scope'] ?? null) !== 'inbox-v1' || ($data['viewer'] ?? null) !== $viewer
+            if (($data['scope'] ?? null) !== $scope || ($data['viewer'] ?? null) !== $viewer
                 || ($data['archived'] ?? null) !== $archived || ! is_int($data['last'] ?? null)
                 || ! is_int($data['id'] ?? null) || $data['last'] < 0 || $data['id'] < 1) {
                 throw ValidationException::withMessages(['cursor' => 'The inbox cursor is invalid.']);
@@ -50,7 +67,7 @@ final class ReadConversations
                 'preview' => $this->preview($row, $viewer),
             ]),
             'next_cursor' => $rows->count() > $size ? Crypt::encryptString(json_encode([
-                'scope' => 'inbox-v1', 'viewer' => $viewer, 'archived' => $archived, 'last' => $last->last_message_id, 'id' => $last->id,
+                'scope' => $scope, 'viewer' => $viewer, 'archived' => $archived, 'last' => $last->last_message_id, 'id' => $last->id,
             ], JSON_THROW_ON_ERROR)) : null,
         ];
     }
@@ -126,8 +143,27 @@ final class ReadConversations
             $viewer, $rows->whereNull('deleted_at')->where('activity', 'gist')->pluck('shared_post_id')->filter()->unique(),
         );
 
-        return $rows->map(function (object $row) use ($parents, $gists): array {
+        $gameMessages = $rows->whereNull('deleted_at')->where('activity', 'game')->pluck('id');
+        $invitations = $gameMessages->isEmpty() ? collect() : DB::table('private_messages as invitation')
+            ->join('private_chat_games as game', fn ($join) => $join
+                ->on('game.conversation_id', '=', 'invitation.conversation_id')
+                ->on('game.invited_by', '=', 'invitation.sender_id')
+                ->on('game.invitation_id', '=', 'invitation.client_message_id'))
+            ->whereIn('invitation.id', $gameMessages)->where('game.status', 'pending')
+            ->whereExists($this->access->visible($viewer)->where('conversations.id', $conversation)
+                ->whereColumn('conversations.id', 'invitation.conversation_id')->whereColumn('connections.id', 'game.connection_id')
+                ->whereRaw('invitation.id > COALESCE(own.cleared_through_message_id, 0)')->selectRaw('1'))
+            ->get(['invitation.id as message_id', 'game.id', 'game.revision', 'game.invited_by'])
+            ->keyBy('message_id');
+
+        return $rows->map(function (object $row) use ($parents, $gists, $invitations, $viewer): array {
             $message = $this->message($row);
+            if ($invitation = $invitations->get($row->id)) {
+                $message['game_invitation'] = [
+                    'id' => $invitation->id, 'revision' => $invitation->revision,
+                    'round' => 1, 'invited_by_you' => (int) $invitation->invited_by === $viewer,
+                ];
+            }
             if ($row->deleted_at === null && $row->activity === 'gist') {
                 $message['gist'] = $gists->get($row->shared_post_id);
             }
@@ -180,7 +216,10 @@ final class ReadConversations
             ->select('peer_profile.display_name as peer_display_name', 'conversations.id', 'conversations.last_message_id', 'conversations.updated_at', 'peer.id as peer_id',
                 'own.last_delivered_id', 'own.last_read_id', 'own.archived', 'own.muted', 'own.cleared_through_message_id',
                 'theirs.last_delivered_id as peer_delivered_id', 'theirs.last_read_id as peer_read_id')
-            ->selectSub($unread->selectRaw('COUNT(*)'), 'unread_count');
+            ->selectSub($unread->selectRaw('COUNT(*)'), 'unread_count')
+            ->selectRaw("CASE WHEN peer_profile.visibility = 'public' AND EXISTS (
+                SELECT 1 FROM profile_photos WHERE user_profile_id = peer_profile.id
+            ) THEN peer_profile.username END AS photo_username");
     }
 
     private function summary(object $row): array
@@ -188,7 +227,9 @@ final class ReadConversations
         return [
             'id' => $row->id, 'peer_id' => $row->peer_id, 'last_message_id' => $row->last_message_id > ($row->cleared_through_message_id ?? 0) ? $row->last_message_id : null,
             'cleared_through_message_id' => $row->cleared_through_message_id,
-            'peer_display_name' => $row->peer_display_name, 'text_max' => config('messaging.text_max'),
+            'peer_display_name' => $row->peer_display_name,
+            ...($row->photo_username === null ? [] : ['peer_photo_path' => '/api/v1/profiles/'.$row->photo_username.'/photo']),
+            'text_max' => config('messaging.text_max'),
             'updated_at' => $row->updated_at, 'unread_count' => $row->unread_count,
             'archived' => (bool) $row->archived, 'muted' => (bool) $row->muted,
             'receipts' => [

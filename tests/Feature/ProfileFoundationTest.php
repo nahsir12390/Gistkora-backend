@@ -12,6 +12,38 @@ use Tests\IsolatedDatabaseTestCase;
 
 class ProfileFoundationTest extends IsolatedDatabaseTestCase
 {
+    public function test_goals_are_optional_editable_and_owner_private(): void
+    {
+        $owner = User::factory()->create(['adult_eligibility_status' => 'verified']);
+        $viewer = User::factory()->create(['adult_eligibility_status' => 'verified']);
+        $owner->profile()->create([
+            'username' => 'goals_owner', 'display_name' => 'Goals Owner',
+            'visibility' => 'public', 'is_discoverable' => true,
+        ]);
+        $headers = $this->authenticate($owner);
+        $originalOnboarding = $owner->fresh()->onboarding_status;
+        $url = '/api/v1/me/profile';
+        $this->getJson($url, $headers)->assertOk()->assertJsonPath('data.onboarding_goals', null);
+        $this->patchJson($url, ['onboarding_goals' => ['romance', 'friends']], $headers)->assertOk()
+            ->assertJsonPath('data.onboarding_goals', ['romance', 'friends'])
+            ->assertJsonPath('data.profile_complete', true);
+        $this->assertSame($originalOnboarding, $owner->fresh()->onboarding_status);
+        $this->assertDatabaseMissing('dating_profiles', ['user_id' => $owner->id]);
+        $other = $this->authenticate($viewer);
+        $this->getJson('/api/v1/profiles/goals_owner', $other)->assertOk()->assertJsonMissingPath('data.onboarding_goals');
+        $this->getJson('/api/v1/people?search=%40goals_owner', $other)->assertOk()->assertJsonCount(1, 'data.items')
+            ->assertJsonMissingPath('data.items.0.onboarding_goals');
+
+        $headers = $this->authenticate($owner);
+        foreach ([['invented'], ['romance', 'romance'], ['goal' => 'friends'], 'friends', null] as $invalid) {
+            $this->patchJson($url, ['onboarding_goals' => $invalid], $headers)->assertUnprocessable();
+        }
+        $this->getJson($url, $headers)->assertJsonPath('data.onboarding_goals', ['romance', 'friends']);
+        $this->patchJson($url, ['onboarding_goals' => []], $headers)->assertOk()->assertJsonPath('data.onboarding_goals', []);
+        $this->patchJson($url, ['biography' => 'A profile edit'], $headers)->assertOk()->assertJsonPath('data.onboarding_goals', []);
+        $this->assertDatabaseMissing('dating_profiles', ['user_id' => $owner->id]);
+    }
+
     public function test_owner_can_complete_profile_in_steps_without_optional_fields(): void
     {
         $owner = User::factory()->create();
@@ -110,18 +142,30 @@ class ProfileFoundationTest extends IsolatedDatabaseTestCase
         $interest = DB::table('interests')->where('slug', 'books')->value('id');
         $viewer->profile()->create()->interests()->attach($interest);
         $profile = $owner->profile()->create([
-            'username' => 'campus_reader', 'display_name' => 'Amina Reader',
+            'username' => 'campus_reader', 'display_name' => 'Amina Reader', 'biography' => 'I like reading.',
             'visibility' => 'public', 'is_discoverable' => true, 'show_interests' => true,
         ]);
         $profile->interests()->attach($interest);
         $headers = $this->authenticate($viewer);
         $this->getJson('/api/v1/people?search=Amina&shared=1', $headers)->assertOk()
             ->assertJsonCount(1, 'data.items')->assertJsonPath('data.items.0.username', 'campus_reader')
+            ->assertJsonPath('data.items.0.biography', 'I like reading.')
+            ->assertJsonCount(1, 'data.items.0.shared_interests')
+            ->assertJsonPath('data.items.0.can_request_connection', true)
+            ->assertJsonPath('data.items.0.connection', 'none')
             ->assertJsonMissingPath('data.items.0.email');
         $this->getJson('/api/v1/people?search=%40CAMPUS_', $headers)->assertOk()
             ->assertJsonPath('data.items.0.username', 'campus_reader');
         $this->getJson('/api/v1/people?search=reader', $headers)->assertOk()
             ->assertJsonPath('data.items.0.username', 'campus_reader');
+        $this->putJson('/api/v1/users/'.$owner->id.'/connection', [], $headers)->assertSuccessful();
+        $profile->update(['show_interests' => false]);
+        $this->getJson('/api/v1/people', $headers)->assertOk()
+            ->assertJsonCount(0, 'data.items.0.shared_interests')
+            ->assertJsonPath('data.items.0.connection', 'outgoing_pending');
+        $this->postJson('/api/v1/users/'.$viewer->id.'/connection/accept', [], $this->authenticate($owner))->assertNoContent();
+        $this->getJson('/api/v1/people', $this->authenticate($viewer))->assertOk()->assertJsonPath('data.items.0.connection', 'connected');
+        $headers = $this->authenticate($viewer);
         $profile->update(['is_discoverable' => false]);
         $this->getJson('/api/v1/people', $headers)->assertJsonCount(0, 'data.items');
         $profile->update(['is_discoverable' => true]);
@@ -264,7 +308,7 @@ class ProfileFoundationTest extends IsolatedDatabaseTestCase
     {
         $profile = User::factory()->create()->profile()->create();
         $this->expectException(QueryException::class);
-        $this->expectExceptionCode('23000');
+        $this->expectExceptionCode(DB::connection()->getDriverName() === 'pgsql' ? '23503' : '23000');
         $profile->interests()->attach(99999999);
     }
 

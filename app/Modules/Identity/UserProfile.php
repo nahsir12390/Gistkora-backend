@@ -12,12 +12,15 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class UserProfile extends Model
 {
+    public const ONBOARDING_GOALS = ['friends', 'romance', 'gists', 'communities', 'exploring'];
+
     protected $fillable = [
         'username', 'display_name', 'biography', 'visibility', 'show_interests',
-        'is_discoverable', 'allow_follows', 'allow_connection_requests',
+        'is_discoverable', 'allow_follows', 'allow_connection_requests', 'onboarding_goals',
     ];
 
     protected $casts = [
+        'onboarding_goals' => 'array',
         'show_interests' => 'boolean',
         'is_discoverable' => 'boolean',
         'allow_follows' => 'boolean',

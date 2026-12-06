@@ -9,6 +9,7 @@ final class ReportSources
 {
     public const SOURCES = [
         'user_reports' => ['users', 'target_id', 'id', 'account'],
+        'connection_intro_reports' => ['users', 'target_id', 'id', 'account'],
         'content_reports' => ['posts', 'post_id', 'author_id', 'post'],
         'community_reports' => ['communities', 'community_id', 'owner_id', 'community'],
         'room_message_reports' => ['room_messages', 'message_id', 'author_id', 'room_message'],
@@ -46,11 +47,16 @@ final class ReportSources
         return $target;
     }
 
+    public static function table(string $source): string
+    {
+        return $source === 'connection_intro_reports' ? 'connection_introduction_reports' : $source;
+    }
+
     private function source(string $source): Builder
     {
         abort_unless(isset(self::SOURCES[$source]), 404);
         [$table, $field, $owner] = self::SOURCES[$source];
-        $query = DB::table($source.' as r')->join($table.' as t', 't.id', '=', 'r.'.$field)
+        $query = DB::table(self::table($source).' as r')->join($table.' as t', 't.id', '=', 'r.'.$field)
             ->select('r.id as report_id', 'r.created_at as reported_at', 'r.reporter_id', 'r.reason', 't.id as target_id', 't.'.$owner.' as owner_id');
 
         return match ($source) {

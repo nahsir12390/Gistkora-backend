@@ -10,6 +10,7 @@ use App\Modules\Profiles\NormalizeProfilePhoto;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 final class DatingPhotoController
 {
@@ -18,6 +19,7 @@ final class DatingPhotoController
         $request->validate(['photo' => ['required', 'file', 'mimes:jpg,jpeg,png,webp', 'max:2048', 'dimensions:max_width=2048,max_height=2048']]);
         $photo = $normalizer->encode($request->file('photo'));
         $dating->update($request->user(), function (DatingProfile $profile) use ($photo): void {
+            $profile->forceFill(['main_photo_revision' => null, 'main_photo_grant' => null])->save();
             DB::table('dating_photos')->updateOrInsert(['dating_profile_id' => $profile->id], ['encoded_photo' => base64_encode($photo['contents'])]);
         });
 
@@ -40,12 +42,20 @@ final class DatingPhotoController
 
     public function candidate(Request $request, string $candidate, DatingDiscovery $discovery): Response
     {
-        return $this->image($discovery->candidatePhoto($request->user()->id, $candidate));
+        return $this->image($discovery->candidatePhoto($request->user()->id, $candidate, $this->sourceGrant($request)));
     }
 
     public function activity(Request $request, string $context, string $candidate, DatingInteractionLists $lists): Response
     {
-        return $this->image($lists->photo($request->user()->id, $context === 'matches', $candidate));
+        return $this->image($lists->photo($request->user()->id, $context === 'matches', $candidate, $this->sourceGrant($request)));
+    }
+
+    private function sourceGrant(Request $request): ?string
+    {
+        $grant = $request->query('source');
+        abort_if($grant !== null && (! is_string($grant) || ! Str::isUuid($grant)), 404);
+
+        return $grant;
     }
 
     private function image(?string $encoded): Response

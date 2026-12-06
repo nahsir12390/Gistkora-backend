@@ -257,7 +257,7 @@ final class Cases
         $closed = in_array($status, ['resolved', 'dismissed'], true);
         DB::table('moderation_cases')->where('id', $case->id)->update(['status' => $status, 'resolved_at' => $closed ? now() : null, 'updated_at' => now()]);
         if (isset(ReportSources::SOURCES[$case->source])) {
-            DB::table($case->source)->where('id', $case->report_id)->update([
+            DB::table(ReportSources::table($case->source))->where('id', $case->report_id)->update([
                 'status' => $closed ? $status : 'in_review', 'updated_at' => now(),
             ]);
         }

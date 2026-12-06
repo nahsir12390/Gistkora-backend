@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Connection extends Model
 {
-    protected $fillable = ['lower_user_id', 'higher_user_id', 'requester_id', 'status'];
+    protected $fillable = ['lower_user_id', 'higher_user_id', 'requester_id', 'status', 'introduction'];
 
     public static function between(int $first, int $second): Builder
     {

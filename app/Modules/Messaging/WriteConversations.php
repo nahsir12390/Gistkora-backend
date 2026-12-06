@@ -135,6 +135,10 @@ final class WriteConversations
                 event(new ConversationChanged([$owner->id, $peer->id], $read ? 'read_updated' : 'delivery_updated'));
             }
 
+            if ($read && $this->notifications->readConversationThrough($owner->id, $conversation, $peer->id, $message) > 0) {
+                event(new ConversationChanged([$owner->id], 'notification_read'));
+            }
+
             return ['last_delivered_id' => $delivered ?: null, 'last_read_id' => $lastRead ?: null];
         });
     }

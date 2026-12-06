@@ -57,6 +57,20 @@ final class NotificationInbox
         }
     }
 
+    public function readConversationThrough(int $recipient, int $conversation, int $sender, int $message): int
+    {
+        if (! config('communications.notifications_enabled')) {
+            return 0;
+        }
+
+        $messages = DB::table('private_messages')->where('conversation_id', $conversation)
+            ->where('sender_id', $sender)->where('id', '<=', $message)->select('id');
+        $categories = config('communications.voice_enabled') ? ['private_message', 'voice_note'] : ['private_message'];
+
+        return DB::table('in_app_notifications')->where('user_id', $recipient)->whereIn('category', $categories)
+            ->whereIn('subject_id', $messages)->whereNull('read_at')->update(['read_at' => now()]);
+    }
+
     public function visible(int $viewer): Builder
     {
         $query = DB::table('in_app_notifications as notice')->where('notice.user_id', $viewer);
@@ -87,6 +101,19 @@ final class NotificationInbox
                     ->selectRaw('1');
                 UserBlock::excludePeers(EligibilityPolicy::filterAdultAccounts($connections, 'peer'), $viewer, 'peer.id');
                 $types->orWhere(fn (Builder $branch) => $branch->whereIn('notice.category', ['connection_request', 'connection_accepted'])->whereExists($connections));
+            }
+            if ($preferences['feed']) {
+                $posts = $this->feed->posts($viewer)->whereColumn('posts.id', 'notice.subject_id')
+                    ->where('posts.author_id', '<>', $viewer)->whereIn('posts.visibility', ['public', 'connections'])
+                    ->where(fn (Builder $audience) => $audience
+                        ->whereExists(fn (Builder $connection) => $connection->from('connections')->selectRaw('1')
+                            ->where('status', 'accepted')->whereRaw('lower_user_id = LEAST(?, posts.author_id)', [$viewer])
+                            ->whereRaw('higher_user_id = GREATEST(?, posts.author_id)', [$viewer]))
+                        ->orWhere(fn (Builder $follower) => $follower->where('posts.visibility', 'public')
+                            ->whereExists(fn (Builder $follow) => $follow->from('follows')->selectRaw('1')
+                                ->where('follower_id', $viewer)->whereColumn('followed_id', 'posts.author_id'))))
+                    ->selectRaw('1');
+                $types->orWhere(fn (Builder $branch) => $branch->where('notice.category', 'post_published')->whereExists($posts));
             }
             if ($preferences['communities']) {
                 $types->orWhere(fn (Builder $branch) => $branch->where('notice.category', 'community_approved')
@@ -119,12 +146,62 @@ final class NotificationInbox
         });
     }
 
+    public function activity(int $viewer, string $filter): Builder
+    {
+        $visible = $this->items($viewer)
+            ->selectSub(DB::table('private_messages as activity_message')
+                ->whereColumn('activity_message.id', 'notice.subject_id')->select('activity'), 'message_activity')
+            ->selectSub(DB::table('private_messages as sender_message')
+                ->join('user_profiles as sender_profile', 'sender_profile.user_id', '=', 'sender_message.sender_id')
+                ->whereColumn('sender_message.id', 'notice.subject_id')->select('sender_profile.display_name'), 'message_sender')
+            ->selectSub(DB::table('connections as activity_connection')
+                ->join('user_profiles as connection_profile', 'connection_profile.user_id', '=', DB::raw(
+                    'CASE WHEN activity_connection.lower_user_id = '.(int) $viewer.' THEN activity_connection.higher_user_id ELSE activity_connection.lower_user_id END',
+                ))->whereColumn('activity_connection.id', 'notice.subject_id')->where('connection_profile.visibility', 'public')->select('connection_profile.display_name'), 'connection_sender');
+
+        $rows = DB::query()->fromSub($visible, 'visible_notice');
+        match ($filter) {
+            'connections' => $rows->whereIn('category', ['connection_request', 'connection_accepted']),
+            'dating' => $rows->where('category', 'dating_match'),
+            'games' => $rows->where('category', 'private_message')->where('message_activity', 'game'),
+            default => null,
+        };
+        $grouped = "category IN ('private_message', 'voice_note') AND conversation_id IS NOT NULL AND COALESCE(message_activity, '') <> 'game'";
+        $partition = "PARTITION BY CASE WHEN $grouped THEN conversation_id END, CASE WHEN $grouped THEN NULL ELSE id END";
+        $rows->select('visible_notice.*')
+            ->selectRaw("COUNT(*) OVER ($partition) AS activity_count")
+            ->selectRaw("SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END) OVER ($partition) AS unread_count")
+            ->selectRaw("ROW_NUMBER() OVER ($partition ORDER BY id DESC) AS activity_rank");
+
+        return DB::query()->fromSub($rows, 'activity')->where('activity_rank', 1);
+    }
+
+    public function presentActivity(object $row): array
+    {
+        $item = $this->present($row);
+        $message = in_array($row->category, ['private_message', 'voice_note'], true);
+        $sender = match (true) {
+            $message => $row->message_sender,
+            in_array($row->category, ['connection_request', 'connection_accepted'], true) => $row->connection_sender,
+            default => null,
+        };
+
+        return [
+            ...$item,
+            'activity_kind' => $message && $row->message_activity === 'game' ? 'game_invitation' : $row->category,
+            'actor_name' => $sender,
+            'activity_count' => (int) $row->activity_count,
+            'unread_count' => (int) $row->unread_count,
+        ];
+    }
+
     public function present(object $row): array
     {
         $path = match ($row->category) {
             'private_message', 'voice_note' => '/api/v1/conversations/'.$row->conversation_id.'/messages',
             'community_approved' => '/api/v1/communities/'.$row->subject_id,
             'dating_match' => '/api/v1/me/dating/matches',
+            'post_published' => '/api/v1/posts/'.$row->subject_id,
             'post_comment' => '/api/v1/posts/'.$row->post_id.'/comments',
             'community_comment' => '/api/v1/communities/'.$row->community_id.'/posts/'.$row->post_id.'/comments',
             'connection_request' => '/api/v1/me/connections?status=pending',

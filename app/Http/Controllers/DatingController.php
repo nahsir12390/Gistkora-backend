@@ -9,6 +9,7 @@ use App\Modules\Dating\DatingAccess;
 use App\Modules\Dating\DatingIntention;
 use App\Modules\Dating\DatingPreference;
 use App\Modules\Dating\DatingProfile;
+use App\Modules\Dating\DatingProfileSources;
 use App\Modules\Dating\ManageDating;
 use App\Modules\Profiles\Interest;
 use Illuminate\Http\JsonResponse;
@@ -22,7 +23,7 @@ final class DatingController
 {
     private const STATES = ['Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'FCT', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara'];
 
-    public function __construct(private ManageDating $dating, private DatingAccess $access) {}
+    public function __construct(private ManageDating $dating, private DatingAccess $access, private DatingProfileSources $sources) {}
 
     public function status(Request $request): JsonResponse
     {
@@ -60,6 +61,15 @@ final class DatingController
                     $fail('Enter a city or town and a valid Nigerian state or FCT.');
                 }
             }],
+            'main_sources' => ['sometimes', 'array:photo_revision,bio_revision,interests_revision,interest_ids'],
+            'main_sources.photo_revision' => ['nullable', 'string', 'max:36'],
+            'main_sources.bio_revision' => ['nullable', 'string', 'max:36'],
+            'main_sources.interests_revision' => ['nullable', 'string', 'max:36'],
+            'main_sources.interest_ids' => ['array', 'list', 'max:30'],
+            'main_sources.interest_ids.*' => ['required', 'integer', 'distinct'],
+            'activate' => ['sometimes', 'accepted'],
+            'use_main_display_name' => ['sometimes', 'boolean:strict'],
+            'previewed_display_name' => [Rule::requiredIf($request->input('use_main_display_name') === true), 'string', 'max:80'],
             'dating_display_name' => ['sometimes', 'nullable', 'string', 'max:50'],
             'share_biography' => ['sometimes', 'boolean:strict'],
             'biography' => ['sometimes', 'nullable', 'string', 'max:500'],
@@ -67,6 +77,20 @@ final class DatingController
             'visibility' => ['sometimes', 'required', Rule::in(['hidden', 'discoverable'])],
         ]);
         $profile = $this->dating->update($request->user(), function (DatingProfile $profile, User $owner) use ($input): DatingProfile {
+            if (($input['use_main_display_name'] ?? false) === true) {
+                abort_unless($owner->canAccessAdultFeatures(), 403);
+                if ($owner->profile()->value('display_name') !== $input['previewed_display_name']) {
+                    throw new ApiException(409, 'dating_preview_changed', 'Your display name changed. Reload setup to review it.');
+                }
+            }
+            $activate = isset($input['activate']);
+            if ($activate) {
+                abort_unless($owner->canAccessAdultFeatures(), 403);
+                if ($profile->participation !== 'opted_out' || ($input['use_main_display_name'] ?? false) !== true) {
+                    throw new ApiException(409, 'dating_setup_changed', 'Reload Dating Mode to review the current setup.');
+                }
+                $profile->participation = 'active';
+            }
             if (($input['visibility'] ?? null) === 'discoverable') {
                 abort_unless($owner->canAccessAdultFeatures(), 403);
                 if ($profile->participation === 'opted_out') {
@@ -83,8 +107,17 @@ final class DatingController
                 $owner->dating_location = implode(', ', array_map('trim', explode(',', $input['location'])));
             }
             $owner->save();
-            unset($input['birth_date'], $input['location']);
-            $profile->update($input);
+            $sourceInput = $input['main_sources'] ?? [];
+            unset($input['birth_date'], $input['location'], $input['activate'], $input['previewed_display_name'], $input['main_sources']);
+            $profile->fill($input);
+            if ($sourceInput !== []) {
+                abort_unless($owner->canAccessAdultFeatures() && $profile->participation !== 'opted_out', 403);
+                $this->sources->apply($owner, $profile, $sourceInput);
+            }
+            if ($activate && $this->missingFields($profile, $owner) !== []) {
+                throw new ApiException(422, 'dating_setup_incomplete', 'Complete the required dating details before activating.');
+            }
+            $profile->save();
 
             return $profile;
         });
@@ -157,6 +190,9 @@ final class DatingController
             'location' => $owner->dating_location,
             'age' => $owner->dating_birth_date ? Carbon::parse($owner->dating_birth_date)->age : null,
             'dating_display_name' => $profile->dating_display_name,
+            'main_sources' => $this->sources->ownerPreview($owner, $profile),
+            'main_display_name' => $owner->profile()->value('display_name'),
+            'use_main_display_name' => (bool) $profile->use_main_display_name,
             'share_biography' => (bool) $profile->share_biography,
             'biography' => $profile->biography,
             'dating_intention_id' => $profile->dating_intention_id,

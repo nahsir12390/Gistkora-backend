@@ -27,7 +27,11 @@ final class ManageDating
                 $profile->participation = 'active';
                 $owner->datingProfile()->save($profile);
             } elseif (! $optIn && $profile->exists) {
-                $profile->update(['participation' => 'opted_out', 'visibility' => 'hidden']);
+                $profile->forceFill([
+                    'participation' => 'opted_out', 'visibility' => 'hidden',
+                    'main_photo_revision' => null, 'main_photo_grant' => null,
+                    'main_bio_revision' => null, 'main_interest_ids' => null,
+                ])->save();
             }
 
             return $profile;

@@ -6,8 +6,11 @@ use App\Models\User;
 use App\Modules\Communities\CommunityAccess;
 use App\Modules\Identity\AccountPair;
 use App\Modules\Notifications\NotificationInbox;
+use App\Modules\Notifications\NotifyPublishedGist;
 use Closure;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -47,6 +50,16 @@ final class WriteFeed
                     'community_id' => $community, 'submission_id' => $submission, 'submission_hash' => $hash, ...$this->timestamps(),
                 ]);
                 $this->insertImages($id, $stored);
+                if ($community === null && in_array($input['visibility'] ?? 'private', ['public', 'connections'], true)
+                    && config('communications.notifications_enabled') && config('communications.push_enabled')) {
+                    DB::afterCommit(static function () use ($id): void {
+                        try {
+                            Bus::dispatch(new NotifyPublishedGist($id));
+                        } catch (Throwable $error) {
+                            Log::warning('Published gist notification could not be queued.', ['exception' => $error::class]);
+                        }
+                    });
+                }
 
                 return ['id' => $id, 'created' => true];
             }, $community);

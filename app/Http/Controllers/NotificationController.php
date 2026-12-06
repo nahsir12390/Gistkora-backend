@@ -10,6 +10,7 @@ use App\Modules\Notifications\PushDevices;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Validation\Rule;
 use Laravel\Sanctum\PersonalAccessToken;
 
 final class NotificationController
@@ -19,9 +20,21 @@ final class NotificationController
     public function index(Request $request, FeedPage $pages): JsonResponse
     {
         $viewer = $this->viewer($request);
-        $input = $request->validate(['per_page' => ['sometimes', 'integer', 'min:1', 'max:50'], 'cursor' => ['sometimes', 'required', 'string', 'max:1024']]);
-        $page = $pages->read($this->inbox->items($viewer), 'notice.id', $viewer, 'notifications', (int) ($input['per_page'] ?? 30), $input['cursor'] ?? null);
-        $page['items'] = $page['items']->map($this->inbox->present(...))->values();
+        $input = $request->validate([
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:50'],
+            'cursor' => ['sometimes', 'required', 'string', 'max:1024'],
+            'view' => ['sometimes', Rule::in(['activity'])],
+            'filter' => ['sometimes', Rule::prohibitedIf($request->input('view') !== 'activity'), Rule::in(['all', 'connections', 'dating', 'games'])],
+        ]);
+        $activity = ($input['view'] ?? null) === 'activity';
+        $filter = $input['filter'] ?? 'all';
+        $page = $pages->read(
+            $activity ? $this->inbox->activity($viewer, $filter) : $this->inbox->items($viewer),
+            $activity ? 'activity.id' : 'notice.id',
+            $viewer, $activity ? 'activity:'.$filter : 'notifications',
+            (int) ($input['per_page'] ?? 30), $input['cursor'] ?? null,
+        );
+        $page['items'] = $page['items']->map($activity ? $this->inbox->presentActivity(...) : $this->inbox->present(...))->values();
 
         return $this->json($page);
     }

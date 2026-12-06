@@ -230,6 +230,64 @@ class DatingDiscoveryTest extends IsolatedDatabaseTestCase
         $this->assertDatabaseMissing('dating_photos', ['dating_profile_id' => $candidate->id]);
     }
 
+    public function test_main_profile_sources_require_current_consent_and_never_reappear_on_replacement(): void
+    {
+        $this->enableDiscovery();
+        $viewer = $this->member();
+        $candidate = $this->member();
+        $main = $candidate->user->profile()->create([
+            'username' => 'private_source', 'display_name' => 'Private Source',
+            'biography' => 'First private biography',
+        ]);
+        $interest = DB::table('interests')->where('active', true)->min('id');
+        $main->interests()->attach($interest);
+        $main->photo()->create([
+            'mime_type' => 'image/jpeg', 'width' => 1, 'height' => 1,
+            'size_bytes' => 5, 'contents' => 'photo',
+        ]);
+        $dating = '/api/v1/me/dating/profile';
+        $detail = self::PATH.'/'.$candidate->id;
+        $this->getJson($detail, $this->headers($viewer))->assertOk()
+            ->assertJsonPath('data.photo_path', null)->assertJsonPath('data.biography', null)
+            ->assertJsonMissingPath('data.interests');
+
+        $preview = $this->getJson($dating, $this->headers($candidate))->assertOk()->json('data.main_sources');
+        $consent = ['photo_revision' => $preview['photo_revision'], 'bio_revision' => $preview['bio_revision'],
+            'interests_revision' => $preview['interests_revision'], 'interest_ids' => [$interest]];
+        $this->patchJson($dating, ['main_sources' => $consent], $this->headers($candidate))->assertOk();
+        $card = $this->getJson($detail, $this->headers($viewer))->assertOk()
+            ->assertJsonPath('data.biography', 'First private biography')
+            ->assertJsonPath('data.interests.0.id', $interest)
+            ->assertJsonMissingPath('data.username');
+        $photo = $card->json('data.photo_path');
+        $this->assertStringContainsString('?source=', $photo);
+        $this->get($photo, $this->headers($viewer))->assertOk()->assertContent('photo');
+        $this->getJson($detail.'/photo', $this->headers($viewer))->assertNotFound();
+        $this->getJson('/api/v1/profiles/private_source/photo', $this->headers($viewer))->assertNotFound();
+
+        $this->patchJson('/api/v1/me/profile', ['biography' => 'Replacement biography'], $this->headers($candidate))->assertOk();
+        $this->deleteJson('/api/v1/me/profile/photo', [], $this->headers($candidate))->assertNoContent();
+        $this->putJson('/api/v1/me/interests', ['interest_ids' => []], $this->headers($candidate))->assertOk();
+        $this->putJson('/api/v1/me/interests', ['interest_ids' => [$interest]], $this->headers($candidate))->assertOk();
+        $this->patchJson($dating, ['main_sources' => $consent], $this->headers($candidate))->assertConflict();
+        $this->getJson($detail, $this->headers($viewer))->assertOk()
+            ->assertJsonPath('data.photo_path', null)->assertJsonPath('data.biography', null)
+            ->assertJsonMissingPath('data.interests');
+        $this->getJson($photo, $this->headers($viewer))->assertNotFound();
+
+        $main->photo()->create([
+            'mime_type' => 'image/jpeg', 'width' => 1, 'height' => 1,
+            'size_bytes' => 6, 'contents' => 'second',
+        ]);
+        $fresh = $this->getJson($dating, $this->headers($candidate))->assertOk()->json('data.main_sources.photo_revision');
+        $this->patchJson($dating, ['main_sources' => ['photo_revision' => $fresh]], $this->headers($candidate))->assertOk();
+        $newPhoto = $this->getJson($detail, $this->headers($viewer))->assertOk()->json('data.photo_path');
+        $this->assertNotSame($photo, $newPhoto);
+        $this->get($newPhoto, $this->headers($viewer))->assertOk()->assertContent('second');
+        $this->patchJson($dating, ['main_sources' => ['photo_revision' => null]], $this->headers($candidate))->assertOk();
+        $this->getJson($newPhoto, $this->headers($viewer))->assertNotFound();
+    }
+
     public function test_candidate_safety_uses_dating_ids_and_respects_visibility(): void
     {
         $this->enableDiscovery();

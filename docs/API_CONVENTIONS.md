@@ -205,3 +205,43 @@ Filament serves a separate session-authenticated web panel under `/admin`. The `
 The authenticated `/api/v1/me/safety` contract covers status, essential notices, appealable decisions, appeals and eligible submissions. Managed suspended accounts use a safety-only token. See [Appeals and mobile safety contract](APPEALS_DESIGN.md) for response schemas and error codes.
 
 Community responses expose boolean `activity_restricted`. New activity in read-only communities returns `403 community_activity_restricted`. Authorized reads, reporting, leaving and removing existing content remain available.
+
+## Grouped Activity inbox
+
+Authenticated clients can request `GET /api/v1/me/notifications?view=activity&filter=all`. Filters are `all`, `connections`, `dating`, and `games`. The server groups currently visible text and voice notices by conversation before pagination. Game invitations remain individual rows. Each row returns its existing notice ID and destination plus `activity_kind`, optional `actor_name`, `activity_count`, and `unread_count`. Cursors are bound to the account and filter. The ungrouped response remains available to existing clients.
+
+The group ID is the most recent visible notice ID. Opening it uses the existing authorized notice route, and reading the chat clears eligible message notices through the acknowledged message. The bell counts unread notices, while Activity shows the count for each group. Sender names are included only in authenticated Activity results, using existing chat name permissions and public names for connection notices. Individual notification lookup and Firebase payloads retain their existing formats. No message bodies or hidden game state are added.
+
+## Chat search and inline game invitations
+
+The personal conversations endpoint accepts an optional search string of up to 80 characters. It searches only authorized conversations in the selected Inbox or Archived view. Display names are searched case-insensitively. An @ prefix searches public usernames only. Cursor tokens are bound to the normalized search string, archive state, and account. The optional peer_photo_path points to the existing authorized public-profile photo route. The client falls back to initials.
+
+Visible chat history can include game_invitation metadata on a pending invitation attached to the current accepted connection. It carries the invitation ID, revision, round, and the account's inviter role. Inline accept, decline, and cancel use the existing game actions endpoint. The server still checks current connection, participant role, revision, and game status. Hidden answers and game state are excluded from chat history.
+
+## Discover profile context
+
+The authorized people directory returns a public biography excerpt and a protected photo path where available. Shared interests are the intersection of the viewer's selected interests and the other profile's publicly shared active interests, capped at three names. Each result includes its current connection state and whether the account accepts requests. Discover actions use the existing connection and chat endpoints, which recheck eligibility, blocking, cooldowns, and mutual connection status. No migration is required.
+
+## Optional private onboarding goals
+
+The authenticated owner profile response includes `onboarding_goals`. A null value means the optional prompt has not been answered. An empty list means skipped or cleared. PATCH /api/v1/me/profile accepts a unique list containing any of `friends`, `romance`, `gists`, `communities`, and `exploring`. Leaving the field out preserves the current choices. Goals are excluded from public profiles and Discover, and a goals-only update leaves account status, eligibility, and Dating consent independent.
+
+## Live Home and new gist alerts
+
+Home re-fetches its authorized personal feed on an in-app notification signal or foreground push, with a foreground polling fallback. It merges new gists by ID and offers a new-gist button when the reader has scrolled. Notifications are generated after a new personal post commits. Public gists can notify followers and accepted connections. Connections-only gists can notify accepted connections. Private and community gists are excluded from this fan-out. Duplicate publication retries do not enqueue another fan-out. Current post visibility, relationship, blocking and notification preferences are checked again before delivery.
+
+The existing push-notifications queue handles the fan-out and Firebase delivery. The Android system payload stays generic and includes only the notice identifier needed for authorized routing. The first eligible Home visit can offer Android notification opt-in. People who skip or deny permission can change their choice in Activity.
+
+### Connection introductions
+
+`PUT /api/v1/users/{peer}/connection` accepts an optional plain-text `introduction` of up to 240 characters. It is stored only on the first successful request. Repeated submissions preserve the original text. The endpoint is limited to ten attempts per minute per account, in addition to the existing pair cooldown.
+
+`GET /api/v1/me/connections?status=pending` includes `introduction` and `request_id` on pending rows with a note. The note is visible to both participants in this authenticated, non-cacheable list and is omitted from notification payloads. Accepting the request clears the note. Declining, cancelling, or blocking removes the pending row. Chat still requires an accepted connection and the existing messaging authorization checks.
+
+A recipient can submit `POST /api/v1/users/{peer}/connection/report` with the pending `request_id` and an existing account report `reason`. Success returns 204. The report is limited to ten attempts per minute per account, and duplicate submissions preserve the original evidence. An encrypted copy is retained in the moderation report after the request ends and can be viewed through the case-scoped, audited evidence workflow.
+
+### Randomized chat prompts
+
+Truth or Dare and Guess My Answer still run for three rounds. New games draw from shuffled server-side decks scoped to the accepted connection and game kind. Each prompt type cycles through its own catalog before reshuffling. Rematches carry unused cards forward. Both players see the same prompt, and games created before the change retain their original round mapping. Guess My Answer still reveals both submissions only after both players lock in.
+
+The topic endpoint exposes 63 curated prompts across its existing seven categories. Original topic IDs remain stable, and the mobile picker shuffles each category independently.

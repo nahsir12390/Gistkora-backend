@@ -42,9 +42,11 @@ final class DatingAccess
             ->whereNotNull('users.dating_location')
             ->where('users.dating_location', '<>', '')
             ->whereNotNull('dating_profiles.dating_intention_id')
-            ->whereRaw(DB::connection()->getDriverName() === 'pgsql'
-                ? "dating_profiles.biography ~ '[^[:space:]]'"
-                : "dating_profiles.biography REGEXP '[^[:space:]]'");
+            ->where(fn (Builder $query) => $query
+                ->where('dating_profiles.use_main_display_name', true)
+                ->orWhereRaw(DB::connection()->getDriverName() === 'pgsql'
+                    ? "dating_profiles.biography ~ '[^[:space:]]'"
+                    : "dating_profiles.biography REGEXP '[^[:space:]]'"));
     }
 
     public function eligibleCandidates(int $viewer): Builder

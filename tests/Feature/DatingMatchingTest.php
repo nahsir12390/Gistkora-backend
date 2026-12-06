@@ -267,10 +267,14 @@ class DatingMatchingTest extends IsolatedDatabaseTestCase
             ['dating_matches', ['lower_user_id' => $b, 'higher_user_id' => $a, 'matched_at' => now()]],
         ] as [$table, $row]) {
             try {
-                DB::table($table)->insert($row);
+                DB::transaction(fn () => DB::table($table)->insert($row));
                 $this->fail('Invalid dating record accepted.');
             } catch (QueryException $exception) {
-                $this->assertContains($exception->errorInfo[1], [1265, 4025]);
+                if (DB::connection()->getDriverName() === 'pgsql') {
+                    $this->assertSame('23514', $exception->getCode());
+                } else {
+                    $this->assertContains($exception->errorInfo[1], [1265, 4025]);
+                }
             }
         }
         $edge = ['actor_id' => $a, 'target_id' => $b, 'type' => 'like'];

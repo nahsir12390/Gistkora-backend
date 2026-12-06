@@ -119,3 +119,7 @@ Use Filament’s bundled controls, charts and fonts. The provisional name and ac
 A recorded 18+ self-declaration under the current policy can satisfy the server age gate. It preserves the original declaration and independent verification state. Underage, rejected, suspended, undeclared and stale-policy accounts remain restricted, subject to existing independently verified accounts. Feature switches, dating consent, privacy and accepted connection rules continue to apply. The external verification provider remains disabled.
 
 - Approved on 2 December 2026. Authorized chat participants can see the other participant's ordinary display name in chat. Keep the independent profile visibility rules.
+
+## R1A Dating Mode identity and consent design
+
+The product direction is one main account and profile, with optional Dating Mode and independently authorized dating fields. The proposed source, revision, withdrawal, and legacy account rules are recorded in [Dating Mode identity and consent](DATING_MODE_IDENTITY_AND_CONSENT.md). R1B has begun with display-name consent and discovery-first navigation. Revision-bound optional source consent and withdrawal are implemented locally. Staging and physical acceptance remain open.

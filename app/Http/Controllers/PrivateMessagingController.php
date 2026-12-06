@@ -31,9 +31,12 @@ final class PrivateMessagingController
     public function index(Request $request): JsonResponse
     {
         [$size, $cursor] = $this->page($request);
-        $input = $request->validate(['archived' => ['sometimes', 'boolean']]);
+        $input = $request->validate([
+            'archived' => ['sometimes', 'boolean'],
+            'search' => ['sometimes', 'required', 'string', 'max:80'],
+        ]);
 
-        return $this->json($this->reader->inbox($request->user()->id, (bool) ($input['archived'] ?? false), $size, $cursor));
+        return $this->json($this->reader->inbox($request->user()->id, (bool) ($input['archived'] ?? false), $size, $cursor, $input['search'] ?? ''));
     }
 
     public function start(Request $request): JsonResponse

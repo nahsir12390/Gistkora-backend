@@ -7,6 +7,7 @@ use App\Modules\Messaging\Audio\AudioValidator;
 use App\Modules\Notifications\DeliverPush;
 use App\Modules\Notifications\NotificationInbox;
 use App\Modules\Notifications\NotificationPreferences;
+use App\Modules\Notifications\NotifyPublishedGist;
 use App\Modules\Notifications\PushProvider;
 use App\Modules\Notifications\PushResult;
 use App\Modules\SocialGraph\SocialGraph;
@@ -132,6 +133,84 @@ final class CommunicationsTest extends IsolatedDatabaseTestCase
         $this->putJson($conversation.'/mute', ['muted' => false], $this->headers($peer))->assertOk();
         app(SocialGraph::class)->respondToConnection($sender, $peer->id, 'remove');
         $this->getJson($inbox.'/'.$id, $this->headers($peer))->assertNotFound();
+    }
+
+    public function test_published_gist_alerts_respect_relationships_and_current_visibility(): void
+    {
+        [$author, $connection] = $this->conversation();
+        $follower = $this->adult();
+        $stranger = $this->adult();
+        DB::table('follows')->insert(['follower_id' => $follower->id, 'followed_id' => $author->id, 'created_at' => now()]);
+        $inbox = '/api/v1/me/notifications';
+        $post = fn (string $visibility) => $this->postJson('/api/v1/posts', [
+            'body' => 'Test gist', 'visibility' => $visibility,
+        ], $this->headers($author))->assertCreated()->json('data.id');
+        foreach (['public', 'connections', 'private'] as $visibility) {
+            $id = $post($visibility);
+            (new NotifyPublishedGist($id))->handle(app(NotificationInbox::class));
+            (new NotifyPublishedGist($id))->handle(app(NotificationInbox::class));
+        }
+        $this->getJson($inbox, $this->headers($connection))->assertOk()->assertJsonCount(2, 'data.items')
+            ->assertJsonPath('data.items.0.category', 'post_published');
+        $this->getJson($inbox, $this->headers($follower))->assertOk()->assertJsonCount(1, 'data.items');
+        $this->getJson($inbox, $this->headers($stranger))->assertOk()->assertJsonCount(0, 'data.items');
+        $this->getJson($inbox, $this->headers($author))->assertOk()->assertJsonCount(0, 'data.items');
+        $this->assertDatabaseCount('in_app_notifications', 3);
+        $this->putJson('/api/v1/users/'.$author->id.'/block', [], $this->headers($follower))->assertNoContent();
+        $this->getJson($inbox, $this->headers($follower))->assertOk()->assertJsonCount(0, 'data.items');
+    }
+
+    public function test_activity_groups_messages_without_changing_individual_notice_routing(): void
+    {
+        [$sender, $peer, $conversation] = $this->conversation();
+        $sender->profile()->updateOrCreate([], ['display_name' => 'Chat partner']);
+        $first = $this->sendText($conversation, $sender);
+        $this->sendText($conversation, $sender);
+        $this->putJson($conversation.'/read', ['message_id' => $first], $this->headers($peer))->assertOk();
+
+        $inbox = '/api/v1/me/notifications';
+        $activity = $this->getJson($inbox.'?view=activity', $this->headers($peer))->assertOk()
+            ->assertJsonCount(1, 'data.items')->assertJsonPath('data.items.0.actor_name', 'Chat partner')
+            ->assertJsonPath('data.items.0.activity_count', 2)->assertJsonPath('data.items.0.unread_count', 1)
+            ->assertJsonPath('data.items.0.path', $conversation.'/messages')
+            ->assertJsonMissingPath('data.items.0.subject_id')->json('data.items.0.id');
+
+        $this->getJson($inbox.'?view=activity&filter=games', $this->headers($peer))->assertOk()->assertJsonCount(0, 'data.items');
+        $this->getJson($inbox.'?view=activity&filter=invalid', $this->headers($peer))->assertUnprocessable();
+        $this->getJson($inbox, $this->headers($peer))->assertOk()->assertJsonCount(2, 'data.items');
+        $this->getJson($inbox.'/'.$activity, $this->headers($peer))->assertOk()
+            ->assertJsonPath('data.path', $conversation.'/messages')->assertJsonMissingPath('data.actor_name');
+        $this->getJson($inbox.'/'.$activity, $this->headers($sender))->assertNotFound();
+
+        $game = $this->postJson($conversation.'/games', [
+            'kind' => 'truth-or-dare', 'request_id' => (string) Str::uuid(),
+        ], $this->headers($sender))->assertOk()->json('data.game.id');
+        $firstPage = $this->getJson($inbox.'?view=activity&per_page=1', $this->headers($peer))->assertOk()
+            ->assertJsonPath('data.items.0.activity_kind', 'game_invitation')
+            ->assertJsonPath('data.items.0.game_id', $game)
+            ->assertJsonPath('data.items.0.activity_count', 1);
+        $cursor = rawurlencode($firstPage->json('data.next_cursor'));
+        $this->getJson($inbox.'?view=activity&filter=games&cursor='.$cursor, $this->headers($peer))->assertUnprocessable();
+        $this->getJson($inbox.'?view=activity&filter=games', $this->headers($peer))->assertOk()->assertJsonCount(1, 'data.items');
+        $this->getJson($inbox.'?view=activity&cursor='.$cursor, $this->headers($peer))->assertOk()
+            ->assertJsonCount(1, 'data.items')->assertJsonPath('data.items.0.activity_count', 2);
+    }
+
+    public function test_read_receipt_clears_only_notices_through_the_acknowledged_message(): void
+    {
+        [$sender, $peer, $conversation] = $this->conversation();
+        $first = $this->sendText($conversation, $sender);
+        $later = $this->sendText($conversation, $sender);
+        $unread = '/api/v1/me/notifications/unread-count';
+        $this->putJson($conversation.'/delivered', ['message_id' => $first], $this->headers($peer))->assertOk();
+        $this->getJson($unread, $this->headers($peer))->assertJsonPath('data.count', 2);
+        $this->putJson($conversation.'/read', ['message_id' => $first], $this->headers($peer))->assertOk();
+        $this->getJson($unread, $this->headers($peer))->assertJsonPath('data.count', 1);
+        $this->assertDatabaseHas('in_app_notifications', ['user_id' => $peer->id, 'subject_id' => $later, 'read_at' => null]);
+        $this->putJson($conversation.'/read', ['message_id' => $first], $this->headers($peer))->assertOk();
+        $this->getJson($unread, $this->headers($peer))->assertJsonPath('data.count', 1);
+        $this->putJson($conversation.'/read', ['message_id' => $later], $this->headers($peer))->assertOk();
+        $this->getJson($unread, $this->headers($peer))->assertJsonPath('data.count', 0);
     }
 
     public function test_device_rotation_transfer_logout_and_preferences(): void
